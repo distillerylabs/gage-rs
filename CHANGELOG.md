@@ -7,6 +7,13 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html) as
 
 ## [Unreleased]
 
+## [0.3.2](https://github.com/distillerylabs/gage-rs/compare/v0.3.1...v0.3.2) - 2026-11-30
+
+### Other
+
+- update Cargo.lock dependencies
+- Clear RUSTSEC-2026-0620 and take the cargo group bump ([#258](https://github.com/distillerylabs/gage-rs/pull/258))
+
 ## [0.3.1](https://github.com/distillerylabs/gage-rs/compare/v0.3.0...v0.3.1) - 2026-11-24
 
 ### Other
