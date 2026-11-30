@@ -36,7 +36,7 @@ workspace = true
 gage = { package = "gage-core", path = "../gage", version = "0.3.1" }
 thiserror = "2"
 # Proc-macro mode only, no UDL (ADR-0060).
-uniffi = "0.32"
+uniffi = "0.33"
 uuid = "1"
 zeroize = "1"
 
