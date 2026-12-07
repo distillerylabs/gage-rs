@@ -45,7 +45,7 @@ thiserror = "2"
 uuid = { version = "1", features = ["v4"] }
 toml = "1"
 serde = { version = "1", features = ["derive"] }
-age = "0.12.1"
+age = "0.13.0"
 # The trust cache's `.age-recipients` hash (ADR-0004). The version age
 # already uses, so the tree gains no second copy.
 sha2 = "0.11"
@@ -79,4 +79,4 @@ git2 = { version = "0.21", default-features = false, features = ["ssh"] }
 libssh2-sys = { version = "0.3", features = ["vendored-openssl"] }
 
 [target."cfg(windows)".dependencies]
-windows-sys = { version = "0.61", features = ["Win32_System_Memory", "Win32_Foundation", "Win32_System_SystemInformation"] }
+windows-sys = { version = "0.101", features = ["Win32_System_Memory", "Win32_Foundation", "Win32_System_SystemInformation"] }
