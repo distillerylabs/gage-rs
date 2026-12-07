@@ -17,7 +17,7 @@ use crate::lifecycle_tests::{CliResult, Env, PASSPHRASE, config_file};
 use crate::prompter::{SecretInput, TerminalPrompter};
 
 fn new_key() -> String {
-    age::x25519::Identity::generate().to_public().to_string()
+    gage::crypto::x25519::generate().to_public().to_string()
 }
 
 impl Env {

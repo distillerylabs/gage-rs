@@ -198,19 +198,19 @@ pub struct Recipient {
 }
 
 enum Kind {
-    X25519(age::x25519::Recipient),
+    X25519(crate::crypto::x25519::Recipient),
     Passphrase(age::scrypt::Recipient),
 }
 
 impl Recipient {
     /// Parses an `age1…` X25519 public key.
     pub fn parse(s: &str) -> Result<Recipient, Error> {
-        let key =
-            s.parse::<age::x25519::Recipient>()
-                .map_err(|reason| Error::InvalidRecipient {
-                    recipient: s.to_string(),
-                    reason,
-                })?;
+        let key = s
+            .parse::<crate::crypto::x25519::Recipient>()
+            .map_err(|reason| Error::InvalidRecipient {
+                recipient: s.to_string(),
+                reason,
+            })?;
         Ok(Recipient {
             kind: Kind::X25519(key),
             spelling: s.to_string(),
@@ -400,7 +400,7 @@ mod tests {
     use super::*;
 
     fn keypair() -> (age::x25519::Identity, Recipient) {
-        let key = age::x25519::Identity::generate();
+        let key = crate::crypto::x25519::generate();
         let recipient = Recipient::parse(&key.to_public().to_string()).unwrap();
         (key, recipient)
     }
@@ -532,7 +532,7 @@ mod tests {
     #[test]
     fn recipient_string_renders_the_parsed_spelling() {
         crate::testsupport::fast_scrypt();
-        let spelling = age::x25519::Identity::generate().to_public().to_string();
+        let spelling = crate::crypto::x25519::generate().to_public().to_string();
         assert_eq!(Recipient::parse(&spelling).unwrap().to_string(), spelling);
         let pass = Recipient::passphrase("hunter2");
         assert_eq!(pass.to_string(), PASSPHRASE_SPELLING);

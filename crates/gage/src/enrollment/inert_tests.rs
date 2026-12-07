@@ -20,7 +20,7 @@ use crate::prompter::FakePrompter;
 #[test]
 fn pending_request_grants_no_decryption() {
     let f = vault();
-    let outsider = age::x25519::Identity::generate();
+    let outsider = crate::crypto::x25519::generate();
     let outsider_pub = outsider.to_public().to_string();
     let req = seal_into(&f.vault, "phone", &outsider_pub, DAY);
 

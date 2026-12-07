@@ -1423,7 +1423,7 @@ mod tests {
     #[test]
     fn create_seals_a_fresh_vault_key_to_every_initial_recipient() {
         let root = tempfile::tempdir().unwrap();
-        let keys: Vec<_> = (0..3).map(|_| age::x25519::Identity::generate()).collect();
+        let keys: Vec<_> = (0..3).map(|_| crate::crypto::x25519::generate()).collect();
         let public = |i: usize| keys[i].to_public().to_string();
         let mut spec = valid_spec(&root, "myvault");
         spec.recipients = vec![public(0), public(1)];
@@ -1443,7 +1443,7 @@ mod tests {
             })
             .collect();
         assert!(tags.windows(2).all(|w| w[0] == w[1]), "one key for all");
-        let stranger = Identity::for_tests(&age::x25519::Identity::generate());
+        let stranger = Identity::for_tests(&crate::crypto::x25519::generate());
         assert!(VaultKey::open(&sealed, &stranger).is_err());
 
         // A second vault gets a key of its own.

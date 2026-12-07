@@ -178,7 +178,7 @@ pub(crate) fn sample(title: &str) -> NewEntry {
 /// `.age-recipients`, or what a legitimate `recipient add` on another
 /// device commits.
 pub(crate) fn new_key() -> String {
-    age::x25519::Identity::generate().to_public().to_string()
+    crate::crypto::x25519::generate().to_public().to_string()
 }
 
 /// Appends a recipient to both files and commits them together: what a

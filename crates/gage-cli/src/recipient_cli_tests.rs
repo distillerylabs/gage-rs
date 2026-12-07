@@ -15,7 +15,7 @@ use crate::registry::{GROUP_IDENTITY, GROUP_RECIPIENT, registry};
 const ADD_SHORT: &str = "Authorize a public key and re-encrypt the vault to include it";
 
 fn new_key() -> String {
-    age::x25519::Identity::generate().to_public().to_string()
+    gage::crypto::x25519::generate().to_public().to_string()
 }
 
 impl Env {

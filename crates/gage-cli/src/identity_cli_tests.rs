@@ -109,7 +109,7 @@ fn printed_key(stdout: &str) -> String {
 }
 
 fn stray_key() -> String {
-    age::x25519::Identity::generate().to_public().to_string()
+    gage::crypto::x25519::generate().to_public().to_string()
 }
 
 pub(crate) fn identity_files(env: &Env) -> Vec<String> {

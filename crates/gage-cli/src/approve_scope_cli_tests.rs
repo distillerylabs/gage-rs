@@ -85,7 +85,7 @@ fn the_full_access_refusal_costs_one_unlock_not_zero() {
     // it can't read A's entry); then the list changes again, so the trust-the-list
     // question is live and "not asked" means something.
     assert_ne!(partial.cmd(&["ls"]).code, ExitCode::Success);
-    let stray = age::x25519::Identity::generate().to_public().to_string();
+    let stray = gage::crypto::x25519::generate().to_public().to_string();
     e.a().ok(&["pull"]);
     commit_routine_change(&e.vault_path(), "tablet-1", &stray);
     gitrepo::push(&e.vault_path(), &gittest::remote_options()).unwrap();
@@ -178,7 +178,7 @@ fn the_approver_answers_two_distinct_questions() {
 #[test]
 fn approve_refuses_a_taken_name_before_the_confirmation_and_before_any_unlock() {
     let e = Enrolled::new("phone-1");
-    let stray = age::x25519::Identity::generate().to_public().to_string();
+    let stray = gage::crypto::x25519::generate().to_public().to_string();
     e.a()
         .ok(&["recipient", "add", &stray, "--device", "phone-1"]);
     let p = FakePrompter::new();

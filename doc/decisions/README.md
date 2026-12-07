@@ -81,7 +81,8 @@ by this log; a format change needs an ADR as well as a new spec.
 
 ### Crypto and secret memory
 
-- [0022](0022-age-crate.md) `age` 0.12, default features
+- [0022](0022-age-crate.md) The `age` crate, default features
+- [0086](0086-age-0-13-stays-on-x25519.md) On `age` 0.13, gage stays on X25519 keys
 - [0023](0023-identity-secret.md) `Identity` holds its key in locked memory
 - [0024](0024-scrypt-hook.md) The scrypt work factor and its test hook
 - [0025](0025-enroll-scrypt-hook.md) The enrollment seal's work factor and hook

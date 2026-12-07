@@ -177,7 +177,7 @@ pub fn create(
     }
 
     let passphrase = request_passphrase(p, Purpose::Create, vault_name, device, 1)?;
-    let key = age::x25519::Identity::generate();
+    let key = crate::crypto::x25519::generate();
     let recipient = key.to_public().to_string();
     let plaintext = format_identity_file(&key, &recipient);
     let wrapped = crypt::encrypt(&plaintext, &[crypt::Recipient::passphrase(&passphrase)])
@@ -523,7 +523,7 @@ mod tests {
     // to the whole second, the shape the stock age CLI writes.
     #[test]
     fn identity_file_records_creation_in_whole_utc_seconds() {
-        let key = age::x25519::Identity::generate();
+        let key = crate::crypto::x25519::generate();
         let recipient = key.to_public().to_string();
         let before = jiff::Timestamp::now().as_second();
         let file = format_identity_file(&key, &recipient);

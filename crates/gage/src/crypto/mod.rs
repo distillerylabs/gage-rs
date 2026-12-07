@@ -14,3 +14,7 @@ pub mod locker;
 pub(crate) mod locker;
 pub(crate) mod memlock;
 pub mod vaultkey;
+#[cfg(any(test, feature = "test-support"))]
+pub mod x25519;
+#[cfg(not(any(test, feature = "test-support")))]
+pub(crate) mod x25519;

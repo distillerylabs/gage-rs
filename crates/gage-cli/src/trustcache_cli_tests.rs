@@ -18,7 +18,7 @@ use crate::{BuildInfo, Io};
 const VAULT: &str = "personal";
 
 pub(crate) fn new_key() -> String {
-    age::x25519::Identity::generate().to_public().to_string()
+    gage::crypto::x25519::generate().to_public().to_string()
 }
 
 /// [`unlocks`], ready to answer the recipient-change question with

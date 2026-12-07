@@ -93,7 +93,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(".age-recipients");
         let keys: Vec<String> = (0..3)
-            .map(|_| age::x25519::Identity::generate().to_public().to_string())
+            .map(|_| crate::crypto::x25519::generate().to_public().to_string())
             .collect();
         save(&path, &keys).unwrap();
 
@@ -103,7 +103,7 @@ mod tests {
             .map(str::trim)
             .filter(|l| !l.is_empty() && !l.starts_with('#'))
             .map(|l| {
-                l.parse::<age::x25519::Recipient>()
+                l.parse::<crate::crypto::x25519::Recipient>()
                     .unwrap_or_else(|e| panic!("{l:?}: {e}"))
                     .to_string()
             })

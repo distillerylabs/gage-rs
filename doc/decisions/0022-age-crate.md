@@ -1,12 +1,13 @@
-# ADR-0022: `age` 0.12, default features
+# ADR-0022: The `age` crate, default features
 
 - Status: Accepted
 - Origin: Q-AGE-CRATE ([entry](../archive/rust-port/open-questions.md#q-age-crate))
 
 ## Decision
 
-Use the `age` crate, 0.12.1, default features only. Armor is never written,
-so the `armor` feature stays off. The identity file is age-keygen format and
+Use the `age` crate (0.13 since [ADR-0086](0086-age-0-13-stays-on-x25519.md),
+which keeps gage on X25519 keys), default features only. Armor is never
+written, so the `armor` feature stays off. The identity file is age-keygen format and
 is parsed with `age::IdentityFile::from_buffer`.
 
 - **Recipient validation** at the CLI boundary is a shape-only Bech32 check
@@ -26,8 +27,8 @@ is parsed with `age::IdentityFile::from_buffer`.
 - **Mixing.** `Encryptor::with_recipients` refuses a scrypt recipient with
   anything else; gage refuses first.
 - **`.age-recipients` parsing** in the round-trip test uses
-  `x25519::Recipient` per non-blank, non-comment line. The `cli-common`
-  feature is not used: it pulls `rpassword` and `pinentry` into the library.
+  `x25519::Recipient` (through `crypto::x25519`) per non-blank,
+  non-comment line. The `cli-common` feature is not used: it pulls `rpassword` and `pinentry` into the library.
 
 ## Consequences
 

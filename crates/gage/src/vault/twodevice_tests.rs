@@ -141,7 +141,7 @@ fn a_second_device_registers_its_own_identity_and_leaves_the_first_alone() {
 }
 
 fn stray_key() -> String {
-    age::x25519::Identity::generate().to_public().to_string()
+    crate::crypto::x25519::generate().to_public().to_string()
 }
 
 fn other_passphrase() -> FakePrompter {
@@ -256,7 +256,7 @@ fn add_identity_writes_its_own_wrapped_file_and_returns_a_public_key() {
         .add_identity(B_DEVICE, &FakePrompter::new().with_passphrase(B_PASSPHRASE))
         .unwrap();
 
-    key.parse::<age::x25519::Recipient>().unwrap();
+    key.parse::<crate::crypto::x25519::Recipient>().unwrap();
     let path = paths::identity_file_path(&b.dirs, &b.vault.id, B_DEVICE).unwrap();
     let wrapped = std::fs::read(&path).unwrap();
     // The file is the wrapped key, not the public key, and opens to the

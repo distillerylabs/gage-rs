@@ -664,7 +664,7 @@ mod tests {
             fast_scrypt();
             let root = tempfile::tempdir().unwrap();
             let dirs = dirs_in(root.path());
-            let key = age::x25519::Identity::generate();
+            let key = crate::crypto::x25519::generate();
             let vault = Vault::create(
                 &dirs,
                 &CreateSpec {
