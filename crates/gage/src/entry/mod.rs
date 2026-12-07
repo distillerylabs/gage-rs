@@ -500,7 +500,7 @@ mod tests {
         let before = Timestamp::now();
         edited.restamp_after_edit(
             &original,
-            &Identity::for_tests(&age::x25519::Identity::generate()),
+            &Identity::for_tests(&crate::crypto::x25519::generate()),
         );
         assert_eq!(edited.created, original.created);
         assert!(edited.updated.unwrap() >= before);

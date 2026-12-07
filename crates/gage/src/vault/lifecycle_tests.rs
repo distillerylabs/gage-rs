@@ -120,7 +120,7 @@ fn passphrase() -> FakePrompter {
 }
 
 fn new_pubkey() -> String {
-    age::x25519::Identity::generate().to_public().to_string()
+    crate::crypto::x25519::generate().to_public().to_string()
 }
 
 /// Makes a directory writable again when dropped.

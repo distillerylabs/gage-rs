@@ -675,7 +675,7 @@ fn recipient_write_warnings(
     let identity = s.unlock();
     let vault = s.vault.clone().with_remote_syncer(syncer);
     let p = FakePrompter::new();
-    let key = age::x25519::Identity::generate().to_public().to_string();
+    let key = crate::crypto::x25519::generate().to_public().to_string();
     match clause {
         Some(clause) => {
             let add = vaultconfig::Recipient {

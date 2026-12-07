@@ -13,7 +13,7 @@ use crate::vault::IdentityAddError;
 use crate::vault::{CreateError, CreateSpec, LabelledRecipient, Vault};
 
 fn key() -> String {
-    age::x25519::Identity::generate().to_public().to_string()
+    crate::crypto::x25519::generate().to_public().to_string()
 }
 
 fn spec_for(root: &tempfile::TempDir, device: &str) -> CreateSpec {

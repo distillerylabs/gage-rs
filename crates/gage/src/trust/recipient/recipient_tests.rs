@@ -49,7 +49,7 @@ impl Fixture {
     pub(crate) fn new() -> Fixture {
         fast_scrypt();
         let root = tempfile::tempdir().unwrap();
-        let key = age::x25519::Identity::generate();
+        let key = crate::crypto::x25519::generate();
         let vault = Vault::create(
             &dirs_in(root.path()),
             &CreateSpec {
@@ -183,7 +183,7 @@ pub(crate) fn commit_paths(dir: &Path, hash: &str) -> Vec<String> {
 
 /// A fresh real key: what another device's `identity add` prints.
 pub(crate) fn new_key() -> age::x25519::Identity {
-    age::x25519::Identity::generate()
+    crate::crypto::x25519::generate()
 }
 
 // --- shared setup for the full-access refusal -------------------------------------

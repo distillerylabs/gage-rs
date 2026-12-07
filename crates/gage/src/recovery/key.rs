@@ -29,7 +29,7 @@ impl std::fmt::Debug for RecoveryKey {
 
 /// Generates a new recovery keypair.
 pub fn new_recovery_key() -> Result<RecoveryKey, RecoveryError> {
-    let identity = age::x25519::Identity::generate();
+    let identity = crate::crypto::x25519::generate();
     // The SecretString is dropped (and zeroed) at the end of this scope;
     // only the Zeroizing copy outlives it.
     let secret = Zeroizing::new(identity.to_string().expose_secret().to_string());

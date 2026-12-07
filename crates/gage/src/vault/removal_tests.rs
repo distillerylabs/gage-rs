@@ -83,7 +83,7 @@ fn machine(setup: Setup) -> Machine {
         method: UnlockMethod::Passphrase,
         device: DEVICE.into(),
         recipients: if setup.other_recipient {
-            vec![age::x25519::Identity::generate().to_public().to_string()]
+            vec![crate::crypto::x25519::generate().to_public().to_string()]
         } else {
             Vec::new()
         },

@@ -321,7 +321,7 @@ mod tests {
             vault.path = root.path().join("vault");
             std::fs::create_dir_all(&vault.path).unwrap();
             let keys: Vec<_> = (0..recipient_count)
-                .map(|_| age::x25519::Identity::generate())
+                .map(|_| crate::crypto::x25519::generate())
                 .collect();
             let public: Vec<String> = keys.iter().map(|k| k.to_public().to_string()).collect();
             recipient::save(&vault.path.join(".age-recipients"), &public).unwrap();
@@ -558,7 +558,7 @@ mod tests {
         let f = Fixture::new(1);
         let id = new_id();
         f.write(id, &sample()).unwrap();
-        let stranger = Identity::for_tests(&age::x25519::Identity::generate());
+        let stranger = Identity::for_tests(&crate::crypto::x25519::generate());
         let err = f.vault.read_entry(id, &stranger).unwrap_err();
         assert!(
             matches!(err, Error::Crypt(crypt::Error::NotARecipient)),
@@ -780,7 +780,7 @@ mod tests {
         let id = new_id();
         f.write(id, &sample()).unwrap();
         std::fs::remove_file(f.vault.path.join(crate::crypto::vaultkey::VAULT_KEY_FILE)).unwrap();
-        let stranger = Identity::for_tests(&age::x25519::Identity::generate());
+        let stranger = Identity::for_tests(&crate::crypto::x25519::generate());
         assert!(matches!(
             f.vault.read_entry(id, &stranger),
             Err(Error::Crypt(crypt::Error::NotARecipient))

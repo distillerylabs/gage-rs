@@ -16,7 +16,7 @@ struct Fixture {
 fn fixture() -> Fixture {
     use age::secrecy::ExposeSecret;
     let root = tempfile::tempdir().unwrap();
-    let device = age::x25519::Identity::generate();
+    let device = crate::crypto::x25519::generate();
     let recovery = new_recovery_key().unwrap();
     let vault = Vault::create(
         &dirs_in(root.path()),

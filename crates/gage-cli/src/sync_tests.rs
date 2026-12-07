@@ -264,7 +264,7 @@ fn push_publishes_and_pull_catches_up() {
 /// Another device's legitimate `recipient add`, published.
 fn publish_recipient_add(remote: &BareRemote) {
     let other = Device::clone(remote.path());
-    let pubkey = age::x25519::Identity::generate().to_public().to_string();
+    let pubkey = gage::crypto::x25519::generate().to_public().to_string();
     let keys = other.read(".age-recipients");
     other.write(".age-recipients", &format!("{keys}{pubkey}\n"));
     let config = other.path().join(".gage").join("config.toml");

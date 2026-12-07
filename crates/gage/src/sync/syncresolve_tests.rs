@@ -1077,7 +1077,7 @@ fn straddle() -> Straddle {
     a.vault
         .add_recipient(B_DEVICE, &b_key, &id_a, &unlocks())
         .unwrap();
-    let gone = age::x25519::Identity::generate();
+    let gone = crate::crypto::x25519::generate();
     a.vault
         .add_recipient("gone", &gone.to_public().to_string(), &id_a, &unlocks())
         .unwrap();

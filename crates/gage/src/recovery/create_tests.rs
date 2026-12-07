@@ -15,7 +15,7 @@ use crate::vault::{CreateError, CreateSpec, LabelledRecipient, Vault};
 const DEVICE: &str = "laptop-1";
 
 fn key() -> String {
-    age::x25519::Identity::generate().to_public().to_string()
+    crate::crypto::x25519::generate().to_public().to_string()
 }
 
 fn spec(root: &tempfile::TempDir, recipients: Vec<String>) -> CreateSpec {
@@ -255,7 +255,7 @@ fn a_repeated_recipient_stays_legal_when_no_extra_is_involved() {
 fn entry_encrypted_to_the_vault_decrypts_with_the_recovery_secret_alone() {
     fast_scrypt();
     let root = tempfile::tempdir().unwrap();
-    let device = age::x25519::Identity::generate();
+    let device = crate::crypto::x25519::generate();
     let recovery = new_recovery_key().unwrap();
     let mut s = spec(&root, vec![device.to_public().to_string()]);
     s.extra_recipients = vec![extra(RECOVERY_DEVICE_LABEL, &recovery.pubkey)];

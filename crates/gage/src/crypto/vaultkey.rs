@@ -314,8 +314,8 @@ mod tests {
 
     #[test]
     fn a_generated_key_round_trips_through_seal_and_open() {
-        let alice = age::x25519::Identity::generate();
-        let bob = age::x25519::Identity::generate();
+        let alice = crate::crypto::x25519::generate();
+        let bob = crate::crypto::x25519::generate();
         let key = VaultKey::generate();
         let sealed = key.seal(&[recipient(&alice), recipient(&bob)]).unwrap();
         for who in [&alice, &bob] {
@@ -326,9 +326,9 @@ mod tests {
 
     #[test]
     fn a_non_recipient_cannot_open_the_key() {
-        let alice = age::x25519::Identity::generate();
+        let alice = crate::crypto::x25519::generate();
         let sealed = VaultKey::generate().seal(&[recipient(&alice)]).unwrap();
-        let stranger = Identity::for_tests(&age::x25519::Identity::generate());
+        let stranger = Identity::for_tests(&crate::crypto::x25519::generate());
         assert!(matches!(
             VaultKey::open(&sealed, &stranger),
             Err(OpenError::Crypt(crypt::Error::NotARecipient))
@@ -342,7 +342,7 @@ mod tests {
 
     #[test]
     fn a_sealed_file_of_the_wrong_length_is_malformed() {
-        let alice = age::x25519::Identity::generate();
+        let alice = crate::crypto::x25519::generate();
         let sealed = crypt::encrypt(&[7u8; 31], &[recipient(&alice)]).unwrap();
         assert!(matches!(
             VaultKey::open(&sealed, &Identity::for_tests(&alice)),
@@ -352,7 +352,7 @@ mod tests {
 
     #[test]
     fn a_rotated_key_keeps_the_old_one_newest_first_through_a_seal() {
-        let alice = age::x25519::Identity::generate();
+        let alice = crate::crypto::x25519::generate();
         let first = VaultKey::generate();
         let second = first.rotated();
         let third = second.rotated();
@@ -365,7 +365,7 @@ mod tests {
 
     #[test]
     fn a_sealed_file_between_whole_keys_is_malformed() {
-        let alice = age::x25519::Identity::generate();
+        let alice = crate::crypto::x25519::generate();
         for len in [0, 33, 63] {
             let sealed = crypt::encrypt(&vec![7u8; len], &[recipient(&alice)]).unwrap();
             assert!(
@@ -434,7 +434,7 @@ mod tests {
     fn save_then_load_round_trips_and_absence_is_typed() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join(".gage")).unwrap();
-        let alice = age::x25519::Identity::generate();
+        let alice = crate::crypto::x25519::generate();
         let id = Identity::for_tests(&alice);
 
         let err = VaultKey::load(dir.path(), &id).unwrap_err();
@@ -448,7 +448,7 @@ mod tests {
             *key.current
         );
 
-        let stranger = Identity::for_tests(&age::x25519::Identity::generate());
+        let stranger = Identity::for_tests(&crate::crypto::x25519::generate());
         let err = VaultKey::load(dir.path(), &stranger).unwrap_err();
         assert!(
             matches!(

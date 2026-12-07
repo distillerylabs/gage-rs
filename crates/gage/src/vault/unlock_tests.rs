@@ -360,7 +360,7 @@ fn default_locker_is_the_real_memlock_backed_one() {
         vault_type: crate::storage::vaultconfig::VaultType::Git,
         method: crate::storage::vaultconfig::UnlockMethod::Passphrase,
         device: "laptop-1".into(),
-        recipients: vec![age::x25519::Identity::generate().to_public().to_string()],
+        recipients: vec![crate::crypto::x25519::generate().to_public().to_string()],
         extra_recipients: Vec::new(),
         remote: None,
     };
@@ -907,7 +907,7 @@ fn unlock_with_a_corrupt_identity_file_is_distinguishable() {
 fn unlock_with_a_well_formed_but_wrong_kind_of_file_is_corrupt_not_wrong_passphrase() {
     let m = Machine::new();
     let (v, _) = m.unlockable("personal", "laptop-1");
-    let stranger = age::x25519::Identity::generate().to_public().to_string();
+    let stranger = crate::crypto::x25519::generate().to_public().to_string();
     let ct = crypt::encrypt(
         b"a valid age file wrapped to a public key, not a passphrase",
         &[Recipient::parse(&stranger).unwrap()],
@@ -1102,7 +1102,7 @@ fn unlock_dispatches_on_the_local_method_not_the_vault_default() {
         vault_type: crate::storage::vaultconfig::VaultType::Git,
         method: crate::storage::vaultconfig::UnlockMethod::Passphrase,
         device: "laptop-1".into(),
-        recipients: vec![age::x25519::Identity::generate().to_public().to_string()],
+        recipients: vec![crate::crypto::x25519::generate().to_public().to_string()],
         extra_recipients: Vec::new(),
         remote: None,
     };

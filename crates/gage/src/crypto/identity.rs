@@ -221,7 +221,7 @@ mod tests {
     }
 
     fn key_line() -> KeyLine {
-        let key = age::x25519::Identity::generate();
+        let key = crate::crypto::x25519::generate();
         KeyLine::parse(key.to_string().expose_secret().as_bytes()).unwrap()
     }
 

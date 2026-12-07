@@ -97,7 +97,7 @@ pub(crate) fn still_pending(env: &Env) -> bool {
 }
 
 fn stray_key() -> String {
-    age::x25519::Identity::generate().to_public().to_string()
+    gage::crypto::x25519::generate().to_public().to_string()
 }
 
 /// Files and commits a request whose sealed fields are exactly these,

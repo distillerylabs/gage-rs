@@ -170,7 +170,7 @@ fn mv_declining_the_trust_check_aborts_through_the_cli() {
     commit_routine_change(
         &shared,
         "phone-1",
-        &age::x25519::Identity::generate().to_public().to_string(),
+        &gage::crypto::x25519::generate().to_public().to_string(),
     );
     let before = (env.commits_in("personal"), env.commits_in("shared"));
 
