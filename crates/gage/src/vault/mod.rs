@@ -9,11 +9,11 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::crypto::agekey;
 use crate::crypto::crypt;
 use crate::crypto::identity::{Identity, PageLock, Unlocked};
 use crate::crypto::locker::{Locker, MemLocker};
 use crate::crypto::vaultkey::{self, VaultKey};
+use crate::crypto::{KeyKind, agekey};
 use crate::devicename;
 use crate::error::{ErrorKind, HasKind, Remedy};
 use crate::prompter::{Prompter, Warning};
@@ -40,6 +40,8 @@ pub use lifecycle::{
 mod removal;
 pub use removal::{CloneRemoval, KeptClone, LocalOnly, RemoveError, RemoveOptions, Removed};
 
+#[cfg(test)]
+pub(crate) mod keykind_tests;
 #[cfg(test)]
 pub(crate) mod lifecycle_tests;
 #[cfg(test)]
@@ -229,6 +231,10 @@ pub struct CreateSpec {
     /// `device`; each later one `recipient-<n>` by its position, since a
     /// bare key from the command line carries no real device name. Repeats
     /// are written as given.
+    ///
+    /// The first key's kind is the vault's, and decides its
+    /// `format_version`: classic is 3, post-quantum is 4 (ADR-0087). Every
+    /// other key, the extras' included, must be of that kind.
     pub recipients: Vec<String>,
     /// Recipients that arrive with a label of their own (the recovery key
     /// is the one caller today): written right after the device's key and
@@ -334,6 +340,13 @@ impl HasKind for CreateError {
             Remote(e) => e.kind(),
         }
     }
+
+    fn remedy(&self) -> Option<Remedy> {
+        match self {
+            CreateError::InvalidRecipient(e) => e.remedy(),
+            _ => None,
+        }
+    }
 }
 
 /// Why a registration couldn't be resolved to the vault it names.
@@ -395,6 +408,9 @@ pub struct Info {
     pub vault_type: VaultType,
     pub method: UnlockMethod,
     pub recipients: usize,
+    /// The committed `format_version`: 3 for a vault of classic keys, 4
+    /// for post-quantum ones (ADR-0087).
+    pub format_version: i64,
     /// Present for a git vault only: remote and clean/dirty state mean
     /// nothing to another vault type ("Git-specific commands").
     pub git: Option<GitInfo>,
@@ -546,8 +562,17 @@ impl Vault {
             vault_type: file.vault.vault_type,
             method: file.method.default,
             recipients: file.recipients.len(),
+            format_version: file.vault.format_version,
             git,
         })
+    }
+
+    /// The kind of key this vault holds, from its committed
+    /// `format_version` (ADR-0087), read on every call: nothing caches it,
+    /// so a write that reloads the config under the lock sees the same
+    /// answer the file gives.
+    pub fn key_kind(&self) -> Result<KeyKind, vaultconfig::Error> {
+        Ok(vaultconfig::load(&self.config_path())?.key_kind())
     }
 
     /// The vault's remote, read from its repository on every call so it
@@ -592,6 +617,10 @@ impl Vault {
                 path: self.path.clone(),
             });
         }
+        // Before the passphrase: a vault whose format changed under this
+        // device is never unlocked into (ADR-0087).
+        self.check_format_version()
+            .map_err(UnlockError::FormatVersionChanged)?;
         if let UnlockMethod::Other(method) = method {
             return Err(UnlockError::UnsupportedMethod {
                 vault: self.name.clone(),
@@ -602,6 +631,19 @@ impl Vault {
         let wrapped = identityfile::load_private(&path)?
             .ok_or_else(|| UnlockError::NoIdentityFile(path.clone()))?;
         let key = identityfile::open(&self.name, &device, &wrapped, prompter)?;
+        // A key of the other kind can't read this vault however it is
+        // retried: say so, rather than let the first read fail as "not a
+        // recipient" (ADR-0087). A config that doesn't load is left to the
+        // step that needs it, which reports it as itself.
+        if let Ok(file) = vaultconfig::load(&self.config_path())
+            && file.key_kind() != key.kind()
+        {
+            return Err(UnlockError::KeyKindMismatch {
+                device,
+                expected: file.key_kind(),
+                found: key.kind(),
+            });
+        }
 
         // One lock attempt per unlock, so "warn once" is structural rather
         // than a counter that could drift.
@@ -922,18 +964,42 @@ impl CreateSpec {
     /// before it generates (and asks a passphrase for) this device's key,
     /// which leads that list: a failure knowable from the flags must not
     /// cost a human two blind passphrase entries first.
-    pub fn validate_without_device_key(&self) -> Result<(), CreateError> {
-        validate_fields(self, false)
+    ///
+    /// `kind` is the kind of key the device's key will be, and so the
+    /// vault's: every key given must be of it.
+    pub fn validate_without_device_key(&self, kind: KeyKind) -> Result<(), CreateError> {
+        validate_fields(self, false, kind)
+    }
+
+    /// The kind of key the vault will hold: its first recipient's, this
+    /// device's own key, which decides the `format_version` written
+    /// (ADR-0087). A spec with no recipients is refused before this
+    /// matters.
+    fn key_kind(&self) -> KeyKind {
+        self.recipients
+            .first()
+            .and_then(|key| KeyKind::of_recipient(key))
+            .unwrap_or(vaultconfig::CREATE_KEY_KIND)
     }
 }
 
 /// Checked in order: name, method, device, recipients, path. Nothing on
 /// disk is consulted. The id and type are typed, so already valid.
+///
+/// The vault's kind is its device key's, so that key is checked for shape
+/// first, and every other key against its kind.
 fn validate(spec: &CreateSpec) -> Result<(), CreateError> {
-    validate_fields(spec, true)
+    if let Some(device_key) = spec.recipients.first() {
+        agekey::validate_recipient(device_key)?;
+    }
+    validate_fields(spec, true, spec.key_kind())
 }
 
-fn validate_fields(spec: &CreateSpec, require_recipients: bool) -> Result<(), CreateError> {
+fn validate_fields(
+    spec: &CreateSpec,
+    require_recipients: bool,
+    kind: KeyKind,
+) -> Result<(), CreateError> {
     if spec.name.is_empty() {
         return Err(CreateError::EmptyName);
     }
@@ -950,9 +1016,9 @@ fn validate_fields(spec: &CreateSpec, require_recipients: bool) -> Result<(), Cr
         return Err(CreateError::NoRecipients);
     }
     for key in &spec.recipients {
-        agekey::validate_recipient(key)?;
+        agekey::validate_recipient_for(key, kind)?;
     }
-    validate_extras(spec, require_recipients)?;
+    validate_extras(spec, require_recipients, kind)?;
     if spec.path.as_os_str().is_empty() {
         return Err(CreateError::EmptyPath);
     }
@@ -975,7 +1041,11 @@ fn validate_fields(spec: &CreateSpec, require_recipients: bool) -> Result<(), Cr
 /// generic keys are about to get, and so lets the key-equals-device check
 /// happen in `create` for free while every label collision is still found
 /// before the passphrase prompt.
-fn validate_extras(spec: &CreateSpec, has_device_key: bool) -> Result<(), CreateError> {
+fn validate_extras(
+    spec: &CreateSpec,
+    has_device_key: bool,
+    kind: KeyKind,
+) -> Result<(), CreateError> {
     // The label `write_skeleton` gives `recipients[i]`.
     let label_of = |i: usize| {
         if has_device_key && i == 0 {
@@ -991,7 +1061,7 @@ fn validate_extras(spec: &CreateSpec, has_device_key: bool) -> Result<(), Create
         if !devicename::valid(&extra.device) {
             return Err(CreateError::InvalidDeviceName(extra.device.clone()));
         }
-        agekey::validate_recipient(&extra.pubkey)?;
+        agekey::validate_recipient_for(&extra.pubkey, kind)?;
 
         let holder = spec
             .recipients
@@ -1099,7 +1169,7 @@ fn write_skeleton(
             name: spec.name.clone(),
             id: spec.id.clone(),
             vault_type: spec.vault_type,
-            format_version: vaultconfig::CURRENT_FORMAT_VERSION,
+            format_version: vaultconfig::format_version_for(spec.key_kind()),
             created: utc_date_today(),
         },
         method: vaultconfig::Method {
@@ -1340,10 +1410,8 @@ mod tests {
 
         assert_eq!(file.vault.name, "myvault");
         assert_eq!(file.vault.vault_type, "git");
-        assert_eq!(
-            file.vault.format_version,
-            vaultconfig::CURRENT_FORMAT_VERSION
-        );
+        // Classic keys make a v3 vault (ADR-0087).
+        assert_eq!(file.vault.format_version, 3);
         assert_eq!(file.method.default, "passphrase");
         assert_eq!(file.method.plugin, None);
         assert_eq!(
@@ -1838,12 +1906,28 @@ mod tests {
                 vault_type: crate::storage::vaultconfig::VaultType::Git,
                 method: crate::storage::vaultconfig::UnlockMethod::Passphrase,
                 recipients: 1,
+                format_version: 3,
                 git: Some(GitInfo {
                     remote: None,
                     clean: true,
                 }),
             }
         );
+    }
+
+    // 3 or 4, to match the vault (ADR-0087).
+    #[test]
+    fn info_reports_the_format_version() {
+        for kind in [KeyKind::Classic, KeyKind::PostQuantum] {
+            let root = tempfile::tempdir().unwrap();
+            let mut spec = valid_spec(&root, "personal");
+            spec.recipients = vec![crate::testsupport::keypair(kind).1];
+            let vault = Vault::create(&test_dirs(), &spec).unwrap();
+            assert_eq!(
+                vault.info().unwrap().format_version,
+                vaultconfig::format_version_for(kind)
+            );
+        }
     }
 
     #[test]
@@ -1970,7 +2054,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let mut spec = valid_spec(&root, "myvault");
         spec.recipients.clear();
-        spec.validate_without_device_key().unwrap();
+        spec.validate_without_device_key(KeyKind::Classic).unwrap();
         assert!(matches!(
             Vault::create(&test_dirs(), &spec),
             Err(CreateError::NoRecipients)
@@ -1994,12 +2078,86 @@ mod tests {
         ] {
             let mut bad = valid_spec(&root, "myvault");
             mutate(&mut bad);
-            assert_eq!(bad.validate_without_device_key().unwrap_err().kind(), code);
+            assert_eq!(
+                bad.validate_without_device_key(KeyKind::Classic)
+                    .unwrap_err()
+                    .kind(),
+                code
+            );
         }
         // A non-empty target is a disk check, left to create.
         std::fs::create_dir_all(&spec.path).unwrap();
         std::fs::write(spec.path.join("keep.txt"), "mine").unwrap();
-        spec.validate_without_device_key().unwrap();
+        spec.validate_without_device_key(KeyKind::Classic).unwrap();
+    }
+
+    // --- the vault's key kind (ADR-0087) --------------------------------------
+
+    // The device key's kind decides the version written, and every other
+    // key, the labelled extras included, must be of it.
+    #[test]
+    fn create_writes_the_version_of_its_device_keys_kind() {
+        for kind in [KeyKind::Classic, KeyKind::PostQuantum] {
+            let root = tempfile::tempdir().unwrap();
+            let mut spec = valid_spec(&root, "myvault");
+            spec.recipients = vec![
+                crate::testsupport::keypair(kind).1,
+                crate::testsupport::keypair(kind).1,
+            ];
+            spec.extra_recipients = vec![LabelledRecipient {
+                device: crate::recovery::RECOVERY_DEVICE_LABEL.into(),
+                pubkey: crate::testsupport::keypair(kind).1,
+            }];
+            let file = created(&spec);
+            assert_eq!(
+                file.vault.format_version,
+                vaultconfig::format_version_for(kind)
+            );
+            assert_eq!(file.key_kind(), kind);
+        }
+    }
+
+    #[test]
+    fn create_refuses_a_key_of_the_other_kind_before_creating_anything() {
+        for kind in [KeyKind::Classic, KeyKind::PostQuantum] {
+            let other = match kind {
+                KeyKind::Classic => KeyKind::PostQuantum,
+                KeyKind::PostQuantum => KeyKind::Classic,
+            };
+            let root = tempfile::tempdir().unwrap();
+            let mut generic = valid_spec(&root, "myvault");
+            generic.recipients = vec![
+                crate::testsupport::keypair(kind).1,
+                crate::testsupport::keypair(other).1,
+            ];
+            let mut extra = valid_spec(&root, "myvault");
+            extra.recipients = vec![crate::testsupport::keypair(kind).1];
+            extra.extra_recipients = vec![LabelledRecipient {
+                device: crate::recovery::RECOVERY_DEVICE_LABEL.into(),
+                pubkey: crate::testsupport::keypair(other).1,
+            }];
+            for spec in [generic, extra] {
+                let err = Vault::create(&test_dirs(), &spec).unwrap_err();
+                assert!(
+                    matches!(
+                        &err,
+                        CreateError::InvalidRecipient(agekey::Error {
+                            reason: agekey::Reason::WrongKind { expected, found },
+                            ..
+                        }) if *expected == kind && *found == other
+                    ),
+                    "{kind}: {err:?}"
+                );
+                assert_eq!(err.kind(), ErrorKind::Usage);
+                assert_nothing_created(&spec);
+                // And init's earlier check, with the kind it will generate.
+                let mut flags_only = spec.clone();
+                flags_only.recipients.remove(0);
+                if !flags_only.recipients.is_empty() || !flags_only.extra_recipients.is_empty() {
+                    assert!(flags_only.validate_without_device_key(kind).is_err());
+                }
+            }
+        }
     }
 
     // --- vault names a clone infers ------------------------------------------

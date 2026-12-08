@@ -14,6 +14,7 @@ use crate::vault::Vault;
 
 pub mod format_v2;
 pub mod format_v3;
+pub mod format_v4;
 
 /// What tests wrap and unlock identities at instead of the shipped,
 /// deliberately expensive factor. Still a real scrypt pass, so every test
@@ -78,6 +79,46 @@ pub fn keypair(kind: KeyKind) -> (Zeroizing<String>, String) {
                 key.to_public().to_string(),
             )
         }
+    }
+}
+
+/// A keypair of either kind that a test holds on to: what another
+/// device's `identity add` prints, and the key that proves it can read.
+/// Spelled like age's own key types (`to_public`) so a test reads the same
+/// whichever kind it holds.
+#[derive(Clone, PartialEq, Eq)]
+pub struct TestKey {
+    line: Zeroizing<String>,
+    public: String,
+}
+
+impl TestKey {
+    /// A fresh key of `kind`.
+    pub fn generate(kind: KeyKind) -> TestKey {
+        let (line, public) = keypair(kind);
+        TestKey { line, public }
+    }
+
+    /// Its recipient.
+    pub fn to_public(&self) -> &str {
+        &self.public
+    }
+
+    /// Its private key line.
+    pub fn secret_line(&self) -> &str {
+        &self.line
+    }
+
+    pub fn kind(&self) -> KeyKind {
+        KeyKind::of_recipient(&self.public).expect("a generated recipient has a kind")
+    }
+}
+
+impl std::fmt::Debug for TestKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TestKey")
+            .field("public", &self.public)
+            .finish_non_exhaustive()
     }
 }
 

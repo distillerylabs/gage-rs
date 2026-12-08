@@ -112,7 +112,7 @@ impl Vault {
             &self.id,
             &self.name,
             device,
-            crate::crypto::KeyKind::Classic,
+            file.key_kind(),
             prompter,
         )?)
     }

@@ -54,6 +54,10 @@ pub fn render(remedy: &Remedy) -> String {
         Remedy::PassName { plain: false } => "; pass --name".into(),
         Remedy::PassName { plain: true } => "; pass --name with a plain name".into(),
         Remedy::Yes => ". Run the command where you can answer, or with --yes".into(),
+        Remedy::WrongKeyKind { expected, found } => format!(
+            "\n{ERROR_PREFIX}this vault uses {expected} keys (format {}); that key is {found}",
+            gage::storage::vaultconfig::format_version_for(*expected)
+        ),
         // A remedy this build doesn't know how to name: the message stands
         // on its own.
         _ => String::new(),
@@ -139,6 +143,20 @@ mod tests {
             (
                 Remedy::Yes,
                 ". Run the command where you can answer, or with --yes",
+            ),
+            (
+                Remedy::WrongKeyKind {
+                    expected: gage::KeyKind::PostQuantum,
+                    found: gage::KeyKind::Classic,
+                },
+                "\ngage: this vault uses post-quantum keys (format 4); that key is classic",
+            ),
+            (
+                Remedy::WrongKeyKind {
+                    expected: gage::KeyKind::Classic,
+                    found: gage::KeyKind::PostQuantum,
+                },
+                "\ngage: this vault uses classic keys (format 3); that key is post-quantum",
             ),
         ];
         for (remedy, want) in cases {

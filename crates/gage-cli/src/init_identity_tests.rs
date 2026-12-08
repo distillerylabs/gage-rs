@@ -18,7 +18,11 @@ use crate::error::CliError;
 use crate::lifecycle_tests::{Env, PASSPHRASE};
 use crate::prompter::{SecretInput, TerminalPrompter};
 
-const RECIPIENT_1: &str = "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m";
+/// A key of the kind `init` creates vaults with, the same for the whole
+/// run.
+static RECIPIENT_1: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    gage::testsupport::keypair(gage::storage::vaultconfig::CREATE_KEY_KIND).1
+});
 
 fn identities_root(env: &Env) -> PathBuf {
     env.dirs.data.join("identities")
@@ -427,17 +431,20 @@ fn init_extra_recipient_follows_the_device_key() {
         "init",
         "personal",
         "--recipient",
-        RECIPIENT_1,
+        RECIPIENT_1.as_str(),
         "--no-recovery-key",
     ]);
     let entry = env.entry("personal");
     let file = env.vault_config("personal");
     assert_eq!(file.recipients.len(), 2);
     assert_eq!(file.recipients[0].device, entry.device);
-    assert_eq!(file.recipients[1].pubkey, RECIPIENT_1);
+    assert_eq!(file.recipients[1].pubkey, RECIPIENT_1.as_str());
     assert_eq!(
         recipient::load(&entry.path.join(".age-recipients")).unwrap(),
-        [file.recipients[0].pubkey.clone(), RECIPIENT_1.to_string()],
+        [
+            file.recipients[0].pubkey.clone(),
+            RECIPIENT_1.as_str().to_string()
+        ],
         "same keys, same order, in both recipient-defining files"
     );
 }

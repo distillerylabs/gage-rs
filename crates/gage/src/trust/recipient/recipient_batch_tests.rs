@@ -23,7 +23,7 @@ use crate::vault::reencrypt_tests::{crashed, crashing_after};
 const MESSAGE: &str = "gage: test batch (reencrypt)";
 
 /// A new device: the list entry, and the key that proves it can read.
-fn member(device: &str) -> (Recipient, age::x25519::Identity) {
+fn member(device: &str) -> (Recipient, crate::testsupport::TestKey) {
     let key = new_key();
     let r = Recipient {
         device: device.into(),

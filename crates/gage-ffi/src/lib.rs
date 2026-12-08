@@ -535,7 +535,10 @@ pub fn init_vault(
     // An `if`, not `.then(|| …)`: a closure returning `RecoveryError`
     // crosses clippy's `result_large_err` limit on Windows.
     let mut recovery = if with_recovery_key {
-        Some(new_recovery_key(gage::KeyKind::Classic).map_err(GageError::from_core)?)
+        Some(
+            new_recovery_key(gage::storage::vaultconfig::CREATE_KEY_KIND)
+                .map_err(GageError::from_core)?,
+        )
     } else {
         None
     };
@@ -547,6 +550,7 @@ pub fn init_vault(
             vault_type: VaultType::Git,
             method: UnlockMethod::Passphrase,
             device,
+            key_kind: gage::storage::vaultconfig::CREATE_KEY_KIND,
             recipients: Vec::new(),
             recovery_key: recovery.as_ref().map(|key| key.pubkey.clone()),
             remote,

@@ -219,11 +219,14 @@ fn collisions_knowable_from_the_flags_fail_before_the_device_key_exists() {
     let mut s = spec(&root, vec![flag.clone()]);
     s.extra_recipients = vec![extra(RECOVERY_DEVICE_LABEL, &flag)];
     assert_eq!(
-        s.validate_without_device_key().unwrap_err().kind(),
+        s.validate_without_device_key(crate::crypto::KeyKind::Classic)
+            .unwrap_err()
+            .kind(),
         ErrorKind::Conflict
     );
     s.extra_recipients = vec![extra(RECOVERY_DEVICE_LABEL, &other)];
-    s.validate_without_device_key().unwrap();
+    s.validate_without_device_key(crate::crypto::KeyKind::Classic)
+        .unwrap();
 }
 
 #[test]
@@ -287,7 +290,9 @@ fn a_recipient_n_label_collision_fails_before_the_device_key_exists() {
     let mut s = spec(&root, vec![key()]);
     s.extra_recipients = vec![extra("recipient-2", &key())];
     assert_eq!(
-        s.validate_without_device_key().unwrap_err().kind(),
+        s.validate_without_device_key(crate::crypto::KeyKind::Classic)
+            .unwrap_err()
+            .kind(),
         ErrorKind::Conflict
     );
 }

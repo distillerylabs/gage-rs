@@ -367,7 +367,7 @@ fn with_no_recorded_pubkey_the_key_check_is_skipped() {
         &b.vault.id,
         "personal",
         B_DEVICE,
-        crate::crypto::KeyKind::Classic,
+        crate::storage::vaultconfig::CREATE_KEY_KIND,
         &p,
     )
     .unwrap();
@@ -901,4 +901,20 @@ fn a_divergence_involving_pending_is_reported_honestly() {
         ..SyncReport::default()
     };
     assert_eq!(hypothetical.conflict_kind(), ConflictKind::Entries);
+}
+
+// The requester's own key is generated of the vault's kind: a v4 vault's
+// request carries an `age1pq1…` key. (Approving it and reading are
+// `approve_tests`', whose vault is v4.)
+#[test]
+fn a_v4_enroll_writes_a_post_quantum_request() {
+    let (a, b) = pair();
+    assert_eq!(
+        a.vault.key_kind().unwrap(),
+        crate::crypto::KeyKind::PostQuantum
+    );
+    let req = b.vault.enroll(B_DEVICE, DAY, &b_prompter()).unwrap();
+    assert!(req.pubkey.starts_with("age1pq1"), "{}", &req.pubkey[..12]);
+    crate::crypto::agekey::validate_recipient_for(&req.pubkey, crate::crypto::KeyKind::PostQuantum)
+        .unwrap();
 }

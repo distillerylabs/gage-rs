@@ -94,6 +94,23 @@ pub enum UnlockError {
     /// something with no usable key line.
     #[error("identity file is corrupt: {0}")]
     CorruptIdentityFile(String),
+    /// The identity file holds a key of the other kind from the vault's: a
+    /// classic key for a post-quantum (format 4) vault, or the reverse
+    /// (ADR-0087). A misfiled or corrupt identity, not a wrong passphrase,
+    /// so it is never retried.
+    #[error(
+        "the identity for device {device:?} holds a {found} key, and this vault uses {expected} keys"
+    )]
+    KeyKindMismatch {
+        device: String,
+        expected: KeyKind,
+        found: KeyKind,
+    },
+    /// The vault's committed `format_version` changed since this device
+    /// last confirmed it: refused before the passphrase is asked for
+    /// (ADR-0087).
+    #[error(transparent)]
+    FormatVersionChanged(crate::trust::trustcache::FormatVersionChanged),
     /// The identity file is readable by more than its owner. It is
     /// refused rather than used, as a loose token file is (ADR-0073).
     #[error(
@@ -127,7 +144,8 @@ impl HasKind for UnlockError {
             | InsecureIdentityFile { .. } => ErrorKind::LockedOrAuth,
             Prompter(e) => e.kind(),
             UnsafePath(e) => e.kind(),
-            CorruptIdentityFile(_) => ErrorKind::Conflict,
+            FormatVersionChanged(e) => e.kind(),
+            CorruptIdentityFile(_) | KeyKindMismatch { .. } => ErrorKind::Conflict,
             VaultMissing { .. } => ErrorKind::NotFound,
             Io { .. } | Write(_) | Config(_) | Wrap(_) => ErrorKind::Internal,
         }
@@ -142,6 +160,7 @@ impl HasKind for UnlockError {
             }),
             Prompter(e) => e.remedy(),
             UnsafePath(e) => e.remedy(),
+            FormatVersionChanged(e) => e.remedy(),
             _ => None,
         }
     }
@@ -152,7 +171,8 @@ impl HasKind for UnlockError {
 ///
 /// If a wrapped file already sits at the path, it is opened (an ordinary
 /// unlock exchange, wrong-passphrase retries included) and its existing key
-/// returned, with a warning: the file is the only copy of a private key, so
+/// returned, with a warning, if it is of `kind` (a key of the other kind is
+/// [`UnlockError::KeyKindMismatch`]): the file is the only copy of a private key, so
 /// regenerating over it would silently destroy access nothing could
 /// restore. Otherwise a fresh keypair of `kind` is generated, its private half
 /// wrapped to a new passphrase asked for through `p` (purpose
@@ -173,6 +193,16 @@ pub fn create(
     let path = paths::identity_file_path(dirs, vault_id, device)?;
     if let Some(wrapped) = load_private(&path)? {
         let key = open(vault_name, device, &wrapped, p)?;
+        // Reusing a key of the other kind would hand the vault a recipient
+        // it refuses, or a request its approver refuses, later and further
+        // from the cause.
+        if key.kind() != kind {
+            return Err(UnlockError::KeyKindMismatch {
+                device: device.to_string(),
+                expected: kind,
+                found: key.kind(),
+            });
+        }
         p.warn(&Warning::from(format!(
             "reusing the existing local identity file for {vault_name:?} (device {device}) rather than generating a new one"
         )));

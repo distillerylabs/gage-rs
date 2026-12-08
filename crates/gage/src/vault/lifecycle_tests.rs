@@ -23,18 +23,18 @@ use crate::vault::lifecycle::hooks;
 use crate::vault::{CloneError, CloneSpec, CreateError, InitError, InitSpec, NameError, Vault};
 
 const PASSPHRASE: &str = "correct horse battery staple";
-const NAME: &str = "personal";
-const DEVICE: &str = "laptop-1";
+pub(crate) const NAME: &str = "personal";
+pub(crate) const DEVICE: &str = "laptop-1";
 
 /// One isolated machine: its own config, data and state roots, and a
 /// scratch area for vault directories.
-struct Machine {
+pub(crate) struct Machine {
     root: tempfile::TempDir,
-    dirs: Dirs,
+    pub(crate) dirs: Dirs,
 }
 
 impl Machine {
-    fn new() -> Machine {
+    pub(crate) fn new() -> Machine {
         fast_scrypt();
         let root = tempfile::tempdir().unwrap();
         let dirs = Dirs {
@@ -49,13 +49,14 @@ impl Machine {
         self.root.path().join(rel)
     }
 
-    fn spec(&self, name: &str) -> InitSpec {
+    pub(crate) fn spec(&self, name: &str) -> InitSpec {
         InitSpec {
             name: name.into(),
             path: self.path(name),
             vault_type: VaultType::Git,
             method: UnlockMethod::Passphrase,
             device: DEVICE.into(),
+            key_kind: vaultconfig::CREATE_KEY_KIND,
             recipients: Vec::new(),
             recovery_key: None,
             remote: None,
@@ -115,12 +116,12 @@ impl Machine {
     }
 }
 
-fn passphrase() -> FakePrompter {
+pub(crate) fn passphrase() -> FakePrompter {
     FakePrompter::new().with_passphrase(PASSPHRASE)
 }
 
 fn new_pubkey() -> String {
-    crate::crypto::x25519::generate().to_public().to_string()
+    crate::testsupport::keypair(crate::storage::vaultconfig::CREATE_KEY_KIND).1
 }
 
 /// Makes a directory writable again when dropped.
@@ -661,7 +662,7 @@ fn cloned_reports_whether_this_device_holds_an_identity() {
         &id,
         NAME,
         "laptop-2",
-        crate::crypto::KeyKind::Classic,
+        vaultconfig::CREATE_KEY_KIND,
         &passphrase(),
     )
     .unwrap();
@@ -720,7 +721,11 @@ fn an_unknown_format_version_rolls_the_clone_back() {
     let (_first, remote, _) = published();
     let other = gittest::Device::clone(remote.path());
     let raw = other.read(".gage/config.toml");
-    let current = format!("format_version = {}", vaultconfig::CURRENT_FORMAT_VERSION);
+    let current = raw
+        .lines()
+        .find(|l| l.starts_with("format_version = "))
+        .unwrap()
+        .to_string();
     assert!(raw.contains(&current), "{raw}");
     other.write_commit_push(
         ".gage/config.toml",
@@ -930,4 +935,52 @@ fn a_failed_clone_rollback_reads_as_both_failures() {
 fn init_error_stays_small_enough_to_carry() {
     use std::mem::size_of;
     assert!(size_of::<InitError>() <= 96, "{}", size_of::<InitError>());
+}
+
+// --- the vault's key kind (ADR-0087) ------------------------------------------
+
+// `init --recipient` with a key of the other kind is refused before this
+// device's key is generated, so before any passphrase is asked for.
+#[test]
+fn init_refuses_a_recipient_of_the_other_kind_before_asking_anything() {
+    use crate::crypto::KeyKind;
+    for (kind, other) in [
+        (KeyKind::PostQuantum, KeyKind::Classic),
+        (KeyKind::Classic, KeyKind::PostQuantum),
+    ] {
+        let m = Machine::new();
+        let mut spec = m.spec(NAME);
+        spec.key_kind = kind;
+        spec.recipients = vec![crate::testsupport::keypair(other).1];
+        let p = passphrase();
+        let err = Vault::init(&m.dirs, &spec, &p).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Usage, "{kind}: {err}");
+        assert!(p.unlock_requests().is_empty(), "{kind}: asked first");
+        assert!(!spec.path.exists());
+
+        let mut spec = m.spec("recovery");
+        spec.key_kind = kind;
+        spec.recovery_key = Some(crate::testsupport::keypair(other).1);
+        let p = passphrase();
+        assert!(Vault::init(&m.dirs, &spec, &p).is_err(), "{kind}");
+        assert!(p.unlock_requests().is_empty(), "{kind}: asked first");
+    }
+}
+
+// A test (and only a test) may still ask for a v3 vault: classic keys,
+// format 3, and an identity that unlocks it.
+#[test]
+fn init_at_classic_makes_a_v3_vault() {
+    let m = Machine::new();
+    let mut spec = m.spec(NAME);
+    spec.key_kind = crate::crypto::KeyKind::Classic;
+    spec.recipients = vec![crate::testsupport::keypair(crate::crypto::KeyKind::Classic).1];
+    let made = Vault::init(&m.dirs, &spec, &passphrase()).unwrap();
+    let file = vaultconfig::load(&spec.path.join(".gage/config.toml")).unwrap();
+    assert_eq!(file.vault.format_version, 3);
+    assert!(!made.pubkey.starts_with("age1pq1"));
+    assert_eq!(
+        made.vault.unlock(&passphrase()).unwrap().kind(),
+        crate::crypto::KeyKind::Classic
+    );
 }

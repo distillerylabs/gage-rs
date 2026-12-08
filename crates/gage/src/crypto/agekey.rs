@@ -71,15 +71,38 @@ impl std::fmt::Display for Reason {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("{recipient:?} is not a valid age recipient: {reason}")]
+#[error("{:?} is not a valid age recipient: {reason}", abbreviated(.recipient))]
 pub struct Error {
     pub recipient: String,
     pub reason: Reason,
 }
 
+/// `s` as an error shows it: whole up to Bech32's own length, and beyond
+/// that its start and end around an ellipsis, so a post-quantum key (1,959
+/// characters) or a pasted blob doesn't flood the message. The `{:?}` it is
+/// shown through still escapes whatever it keeps.
+pub(crate) fn abbreviated(s: &str) -> String {
+    let count = s.chars().count();
+    if count <= MAX_LENGTH {
+        return s.to_string();
+    }
+    let head: String = s.chars().take(24).collect();
+    let tail: String = s.chars().skip(count - 12).collect();
+    format!("{head}…{tail}")
+}
+
 impl HasKind for Error {
     fn kind(&self) -> ErrorKind {
         ErrorKind::Usage
+    }
+
+    fn remedy(&self) -> Option<crate::error::Remedy> {
+        match self.reason {
+            Reason::WrongKind { expected, found } => {
+                Some(crate::error::Remedy::WrongKeyKind { expected, found })
+            }
+            _ => None,
+        }
     }
 }
 
@@ -97,13 +120,6 @@ pub fn validate_recipient(s: &str) -> Result<(), Error> {
 /// [`validate_recipient`], and then that the key is of `kind`.
 /// The one check a caller that knows which kind its vault holds goes
 /// through: shape first, so a malformed string is reported as malformed.
-#[cfg_attr(
-    not(any(test, feature = "test-support")),
-    expect(
-        dead_code,
-        reason = "the recipient boundaries move onto it when vaults hold post-quantum keys"
-    )
-)]
 pub fn validate_recipient_for(s: &str, kind: KeyKind) -> Result<(), Error> {
     validate_recipient(s)?;
     let found = KeyKind::of_recipient(s).expect("a valid recipient's hrp starts with age");
@@ -194,6 +210,26 @@ fn hrp_expand(hrp: &str) -> Vec<u32> {
 
 #[cfg(test)]
 mod tests {
+    // A post-quantum key in an error is shortened; a classic one is whole.
+    #[test]
+    fn an_error_abbreviates_only_a_long_key() {
+        let pq = crate::crypto::pq::generate().to_public().to_string();
+        let err = validate_recipient_for(&pq, KeyKind::Classic).unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.len() < 200, "{msg}");
+        assert!(
+            msg.contains(&pq[..24]) && msg.contains(&pq[pq.len() - 12..]),
+            "{msg}"
+        );
+        assert_eq!(err.recipient, pq, "the field keeps it whole");
+
+        let classic = crate::crypto::x25519::generate().to_public().to_string();
+        let msg = validate_recipient_for(&classic, KeyKind::PostQuantum)
+            .unwrap_err()
+            .to_string();
+        assert!(msg.contains(&classic), "{msg}");
+    }
+
     use super::*;
 
     // Real, checksum-valid Bech32 strings from an independent encoder: the plain X25519 hrp and a plugin-style nested hrp, the

@@ -8,7 +8,7 @@ use crate::gittest::{self, BareRemote};
 use crate::prompter::FakePrompter;
 use crate::storage::config::{self, Global, RegistryError};
 use crate::storage::paths;
-use crate::storage::vaultconfig::{UnlockMethod, VaultId, VaultType};
+use crate::storage::vaultconfig::{self, UnlockMethod, VaultId, VaultType};
 use crate::storage::xdgpaths::Dirs;
 use crate::sync::{gitrepo, remoteauth};
 use crate::testsupport::fast_scrypt;
@@ -82,8 +82,9 @@ fn machine(setup: Setup) -> Machine {
         vault_type: VaultType::Git,
         method: UnlockMethod::Passphrase,
         device: DEVICE.into(),
+        key_kind: vaultconfig::CREATE_KEY_KIND,
         recipients: if setup.other_recipient {
-            vec![crate::crypto::x25519::generate().to_public().to_string()]
+            vec![crate::testsupport::keypair(vaultconfig::CREATE_KEY_KIND).1]
         } else {
             Vec::new()
         },

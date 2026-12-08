@@ -105,7 +105,7 @@ fn clone_offer_defaults_to_yes() {
 fn confirms_default_is_unchanged_everywhere_else() {
     let (owner, _origin, _url) = owned_vault();
     owner.add_recipient(
-        &gage::crypto::x25519::generate().to_public().to_string(),
+        &gage::testsupport::keypair(gage::storage::vaultconfig::CREATE_KEY_KIND).1,
         "phone-1",
     );
 

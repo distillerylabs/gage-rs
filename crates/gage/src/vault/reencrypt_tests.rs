@@ -47,7 +47,7 @@ pub(crate) fn crashed(f: impl FnOnce()) -> bool {
     }
 }
 
-fn phone() -> (age::x25519::Identity, String) {
+fn phone() -> (crate::testsupport::TestKey, String) {
     let key = new_key();
     let public = key.to_public().to_string();
     (key, public)

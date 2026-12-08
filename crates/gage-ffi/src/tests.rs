@@ -60,7 +60,7 @@ impl Fixture {
             &id,
             VAULT,
             DEVICE,
-            gage::KeyKind::Classic,
+            gage::storage::vaultconfig::CREATE_KEY_KIND,
             &FakePrompter::new().with_passphrase(PASSPHRASE),
         )
         .unwrap();
@@ -396,7 +396,7 @@ fn a_warnings_remedy_arrives_as_its_own_case() {
     let mut edited = std::fs::read_to_string(&recipients).unwrap();
     edited.push_str(&format!(
         "{}\n",
-        gage::recovery::new_recovery_key(gage::KeyKind::Classic)
+        gage::recovery::new_recovery_key(gage::storage::vaultconfig::CREATE_KEY_KIND)
             .unwrap()
             .pubkey
     ));
@@ -640,6 +640,7 @@ impl Owner {
                 vault_type: VaultType::Git,
                 method: UnlockMethod::Passphrase,
                 device: "laptop".into(),
+                key_kind: gage::storage::vaultconfig::CREATE_KEY_KIND,
                 recipients: Vec::new(),
                 recovery_key: None,
                 remote: Some(remote.path().to_str().unwrap().into()),
@@ -792,7 +793,7 @@ fn init_returns_the_recovery_key_only_when_asked_and_lists_it_as_a_recipient() {
     )
     .unwrap();
     let key = made.recovery_key.as_deref().unwrap();
-    assert!(key.starts_with("AGE-SECRET-KEY-1"), "not a private key");
+    assert!(key.starts_with("AGE-SECRET-KEY-PQ-1"), "not a private key");
     assert_eq!(made.vault.inner.info().unwrap().recipients, 2);
     assert!(
         !format!("{made:?}").contains(key),
@@ -1104,10 +1105,11 @@ fn a_clone_this_build_cannot_read_rolls_back_as_a_conflict() {
     let owner = Owner::publishing(&[]);
     let other = gittest::Device::clone(owner.remote.path());
     let raw = other.read(".gage/config.toml");
-    let current = format!(
-        "format_version = {}",
-        gage::storage::vaultconfig::CURRENT_FORMAT_VERSION
-    );
+    let current = raw
+        .lines()
+        .find(|l| l.starts_with("format_version = "))
+        .unwrap()
+        .to_string();
     other.write_commit_push(
         ".gage/config.toml",
         &raw.replace(&current, "format_version = 99"),

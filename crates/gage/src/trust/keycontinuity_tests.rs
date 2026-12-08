@@ -274,8 +274,9 @@ fn a_record_that_cannot_be_advanced_does_not_fail_the_read() {
 fn a_device_removed_then_re_added_reads_again_with_no_ceremony() {
     let (t, identity, _) = with_entry();
     let before = recorded(&t.dirs, &t.vault);
-    let member = crate::crypto::x25519::generate();
-    let others = [crypt::Recipient::parse(&member.to_public().to_string()).unwrap()];
+    let member =
+        crate::testsupport::TestKey::generate(crate::storage::vaultconfig::CREATE_KEY_KIND);
+    let others = [crypt::Recipient::parse(member.to_public()).unwrap()];
     let rotated = key_on_disk(&t.vault, &identity).rotated();
     rotated.save(&t.vault.path, &others).unwrap();
     gitrepo::commit_all(&t.vault.path, "gage: recipient remove").unwrap();

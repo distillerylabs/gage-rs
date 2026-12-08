@@ -43,6 +43,11 @@ pub(crate) struct TrustVault {
 
 impl TrustVault {
     pub(crate) fn new() -> TrustVault {
+        TrustVault::of_kind(vaultconfig::CREATE_KEY_KIND)
+    }
+
+    /// A vault holding keys of `kind`: v3 for classic, v4 for post-quantum.
+    pub(crate) fn of_kind(kind: crate::crypto::KeyKind) -> TrustVault {
         fast_scrypt();
         let root = tempfile::tempdir().unwrap();
         let dirs = Dirs {
@@ -51,15 +56,7 @@ impl TrustVault {
             state: root.path().join("state"),
         };
         let id = vaultconfig::VaultId::new();
-        let pubkey = identityfile::create(
-            &dirs,
-            &id,
-            NAME,
-            DEVICE,
-            crate::crypto::KeyKind::Classic,
-            &unlocking(),
-        )
-        .unwrap();
+        let pubkey = identityfile::create(&dirs, &id, NAME, DEVICE, kind, &unlocking()).unwrap();
         let path = root.path().join("vault");
         let vault = Vault::create(
             &dirs,
@@ -186,7 +183,7 @@ pub(crate) fn sample(title: &str) -> NewEntry {
 /// `.age-recipients`, or what a legitimate `recipient add` on another
 /// device commits.
 pub(crate) fn new_key() -> String {
-    crate::crypto::x25519::generate().to_public().to_string()
+    crate::testsupport::keypair(crate::storage::vaultconfig::CREATE_KEY_KIND).1
 }
 
 /// Appends a recipient to both files and commits them together: what a
@@ -1599,4 +1596,174 @@ fn an_added_key_that_is_not_this_devices_still_warns() {
     commit_own_approval(&t, &new_key());
 
     assert!(t.vault.check_recipient_trust().unwrap().is_some());
+}
+
+// --- the downgrade guard (ADR-0087) -------------------------------------------
+
+/// What a forger with push access commits to move a vault to the other
+/// format: `format_version` flipped, and every key in both recipient files
+/// swapped for one of the other kind that the forger holds. Returns the
+/// rewritten config, so a test can commit it however the story needs.
+fn forged_downgrade(config: &str, recipients: &str, to: i64) -> (String, String) {
+    let kind = vaultconfig::key_kind_for(to).unwrap();
+    let from = 7 - to; // 3 <-> 4
+    let mut config = config.replace(
+        &format!("format_version = {from}"),
+        &format!("format_version = {to}"),
+    );
+    assert!(
+        config.contains(&format!("format_version = {to}")),
+        "{config}"
+    );
+    let mut recipients = recipients.to_string();
+    for old in recipients.clone().lines() {
+        let new = crate::testsupport::keypair(kind).1;
+        config = config.replace(old, &new);
+        recipients = recipients.replace(old, &new);
+    }
+    (config, recipients)
+}
+
+fn assert_format_version_changed(
+    err: &crate::trust::trustcache::FormatVersionChanged,
+    known: i64,
+    found: i64,
+) {
+    assert_eq!((err.known, err.found), (known, found), "{err}");
+    assert_eq!(err.kind(), ErrorKind::Conflict);
+    assert_eq!(
+        err.remedy(),
+        Some(crate::error::Remedy::ReRegister { name: NAME.into() })
+    );
+}
+
+/// The forgery committed straight into this device's tree, as a pulled
+/// commit lands, then every way to use the vault: refused with
+/// `FormatVersionChanged`, before a prompt and before anything is
+/// decrypted or encrypted.
+fn downgrade_is_refused(kind: crate::crypto::KeyKind) {
+    let t = TrustVault::of_kind(kind);
+    let before = vaultconfig::format_version_for(kind);
+    let after = 7 - before;
+    let identity = t.unlock(&unlocking());
+    let id = t.try_insert(&identity, "ProtonMail", &unlocking()).unwrap();
+    let entry_bytes = std::fs::read(t.vault.path.join(format!("entries/{id}.age"))).unwrap();
+
+    let config_path = t.vault.path.join(".gage/config.toml");
+    let recipients_path = t.vault.path.join(".age-recipients");
+    let (config, recipients) = forged_downgrade(
+        &std::fs::read_to_string(&config_path).unwrap(),
+        &std::fs::read_to_string(&recipients_path).unwrap(),
+        after,
+    );
+    std::fs::write(&config_path, config).unwrap();
+    std::fs::write(&recipients_path, recipients).unwrap();
+    gitrepo::commit_all(&t.vault.path, "an innocent-looking change").unwrap();
+    // The forgery is self-consistent: it loads, so only the guard stops it.
+    assert_eq!(
+        vaultconfig::load(&config_path)
+            .unwrap()
+            .vault
+            .format_version,
+        after
+    );
+    let (commits, cache) = (t.commits(), t.cache());
+
+    // Unlock: refused before the passphrase is asked for.
+    let p = unlocking();
+    match t.vault.unlock(&p) {
+        Err(identityfile::UnlockError::FormatVersionChanged(e)) => {
+            assert_format_version_changed(&e, before, after)
+        }
+        other => panic!("{:?}", other.map(|_| ())),
+    }
+    assert!(p.unlock_requests().is_empty(), "asked for a passphrase");
+
+    // A write with an identity from before: refused before the recipient
+    // question, whatever it would have answered.
+    let p = trusting(&[true]);
+    match t.try_insert(&identity, "Another", &p) {
+        Err(WriteError::Trust(TrustError::FormatVersionChanged(e))) => {
+            assert_format_version_changed(&e, before, after)
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(p.recipient_changes().is_empty(), "offered as a change");
+    // A key of the forged config's own kind, so nothing but the guard
+    // stands in the way.
+    let forged_kind = vaultconfig::key_kind_for(after).unwrap();
+    let phone = crate::testsupport::keypair(forged_kind).1;
+    match t.vault.add_recipient("phone-1", &phone, &identity, &p) {
+        Err(recipient::RecipientError::Trust(TrustError::FormatVersionChanged(e))) => {
+            assert_format_version_changed(&e, before, after)
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(p.recipient_changes().is_empty(), "offered as a change");
+
+    // Nothing was written, re-encrypted or re-confirmed.
+    assert_eq!(t.commits(), commits);
+    assert_eq!(t.cache(), cache);
+    assert_eq!(
+        std::fs::read(t.vault.path.join(format!("entries/{id}.age"))).unwrap(),
+        entry_bytes
+    );
+}
+
+#[test]
+fn a_v4_vault_rewritten_to_v3_with_classic_keys_is_refused() {
+    downgrade_is_refused(crate::crypto::KeyKind::PostQuantum);
+}
+
+#[test]
+fn a_v3_vault_rewritten_to_v4_is_refused() {
+    downgrade_is_refused(crate::crypto::KeyKind::Classic);
+}
+
+// The same forgery arriving through a real pull: the unlock's own catch-up
+// brings it in, and the unlock then refuses it.
+#[test]
+fn a_v4_clone_whose_remote_rewrites_the_format_is_refused_on_unlock() {
+    let a = crate::sync::remotesync::tests::SyncVault::new();
+    drop(a.unlock());
+    let other = a.other();
+    let (config, recipients) = forged_downgrade(
+        &other.read(".gage/config.toml"),
+        &other.read(".age-recipients"),
+        3,
+    );
+    other.write(".age-recipients", &recipients);
+    other.write_commit_push(".gage/config.toml", &config, "routine");
+
+    let p = crate::sync::remotesync::tests::unlocks();
+    match a.vault.unlock(&p) {
+        Err(identityfile::UnlockError::FormatVersionChanged(e)) => {
+            assert_eq!((e.known, e.found), (4, 3))
+        }
+        other => panic!("{:?}", other.map(|_| ())),
+    }
+    assert!(p.unlock_requests().is_empty());
+    // It really was pulled: this is the guard, not a stale tree.
+    assert!(
+        std::fs::read_to_string(a.vault.path.join(".gage/config.toml"))
+            .unwrap()
+            .contains("format_version = 3")
+    );
+}
+
+// An unchanged version still takes the ordinary recipient-change path.
+#[test]
+fn an_unchanged_format_version_is_an_ordinary_recipient_change() {
+    for kind in [
+        crate::crypto::KeyKind::Classic,
+        crate::crypto::KeyKind::PostQuantum,
+    ] {
+        let t = TrustVault::of_kind(kind);
+        t.bootstrap();
+        commit_routine_change(&t.vault, "phone-1", &crate::testsupport::keypair(kind).1);
+        let p = trusting(&[true]);
+        let identity = t.unlock(&unlocking());
+        t.try_insert(&identity, "ProtonMail", &p).unwrap();
+        assert_eq!(p.recipient_changes().len(), 1, "{kind}");
+    }
 }

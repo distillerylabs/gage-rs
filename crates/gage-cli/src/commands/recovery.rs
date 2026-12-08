@@ -252,9 +252,11 @@ pub fn enroll(matches: &ArgMatches, io: &mut Io, prompter: &dyn Prompter) -> Res
 
     // 3. The replacement, before anything is written: generating it can't
     // be undone by anything later, but it touches nothing either.
+    // Both keys are of the vault's kind (ADR-0087).
+    let kind = vault.key_kind()?;
     let new_key = match plan {
         KeyPlan::None => None,
-        _ => Some(new_recovery_key(gage::KeyKind::Classic)?),
+        _ => Some(new_recovery_key(kind)?),
     };
 
     // 4. The device identity. The displaced file goes first, so `create`
@@ -264,14 +266,8 @@ pub fn enroll(matches: &ArgMatches, io: &mut Io, prompter: &dyn Prompter) -> Res
     if backup.is_some() {
         identityfile::remove(&dirs, &vault.id, &device)?;
     }
-    let pubkey = match identityfile::create(
-        &dirs,
-        &vault.id,
-        &vault.name,
-        &device,
-        gage::KeyKind::Classic,
-        prompter,
-    ) {
+    let pubkey = match identityfile::create(&dirs, &vault.id, &vault.name, &device, kind, prompter)
+    {
         Ok(pubkey) => pubkey,
         Err(e) => return Err(restore_after(backup.as_ref(), e.into())),
     };
@@ -476,7 +472,7 @@ pub fn rotate(matches: &ArgMatches, io: &mut Io, keys: &mut Keys) -> Result<(), 
 
     let prompter = keys.prompter();
     let (name, result, key) = keys.with_vault(matches, io, |_, vault, identity| {
-        let key = new_recovery_key(gage::KeyKind::Classic)?;
+        let key = new_recovery_key(vault.key_kind()?)?;
         let result = vault.rotate_recovery_key(&key.pubkey, identity, prompter)?;
         Ok((vault.name.clone(), result, key))
     })?;
