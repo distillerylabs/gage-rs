@@ -64,6 +64,14 @@ that sources the harness, so it can be replayed. Good targets:
   strings. Titles that look like UUIDs or prefixes of other entries' ids.
   Empty values. A `.age-recipients` edited by hand. A vault id in
   `.gage/config.toml` changed to a path.
+- **Post-quantum migration** (`16-pq-migration.sh` is the happy path).
+  A format 3 vault comes from `tests/fixtures/format-v3/` (passphrase
+  `format-v3 fixture passphrase`): clone its `vault.git`, then put its
+  identity file in place with modes 0700/0600. Try a classic key through
+  every way in (`recipient add`, `init --recipient`, enrollment approval,
+  `recovery enroll`, a hand-edited or merged `.gage/config.toml`), a
+  `format_version` changed in place, `vault import` interrupted part way,
+  and an import whose source changes underneath it.
 - **Security invariants.** These are never acceptable to break, whatever
   the docs say:
   - No plaintext title, value or field ever lands in the vault tree, in
@@ -76,6 +84,8 @@ that sources the harness, so it can be replayed. Good targets:
     sync conflict menu.
   - Identity files and tokens are never inside a vault or `$GAGE_CONFIG`,
     and are mode 0600.
+  - A format 4 vault never holds or encrypts to a classic key, and
+    `vault import` never changes its source vault.
 
 ## Driving gage
 

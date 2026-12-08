@@ -7,6 +7,40 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html) as
 
 ## [Unreleased]
 
+### Added
+
+- Format 4: post-quantum vaults. A vault holds hybrid ML-KEM-768 + X25519
+  keys (`age1pq1…` recipients, `AGE-SECRET-KEY-PQ-1…` secrets) for every
+  device and its recovery key, so ciphertext recorded now can't be decrypted
+  later by a quantum computer. A vault is all post-quantum or all classic,
+  and a classic key is refused wherever one could enter a format 4 vault
+  ([ADR-0087](doc/decisions/0087-format-v4-post-quantum-recipients.md)).
+- `gage vault import --from <old> [--to <new>]` copies every entry of a
+  format 3 vault into an empty format 4 one, in one commit, keeping each
+  entry's fields and dates. The old vault is left unchanged. See "Moving a
+  vault to post-quantum keys" in [doc/cli/vaults.md](doc/cli/vaults.md).
+- `vault info` shows the vault's format, and the mobile bindings report it as
+  `Vault.info().formatVersion`.
+
+### Changed
+
+- `gage init` creates post-quantum (format 4) vaults. The device key and the
+  recovery key are post-quantum; the recovery key is still about 77
+  characters, so the paper copy and QR code barely change.
+- A device refuses a vault whose `format_version` changed since it last
+  confirmed it: a vault never changes format in place.
+
+### Upgrading
+
+- Format 3 vaults stay fully supported, for reading and writing. Move one to
+  post-quantum keys when you are ready: `gage init` a new vault,
+  `gage vault import` into it, enroll your other devices, then
+  `gage vault remove` the old one. Rotate the secrets that matter: anything
+  already pushed under classic keys stays exposed.
+- An older gage refuses a format 4 vault with "upgrade gage" and changes
+  nothing. Upgrade gage on every device that will use a new vault before
+  enrolling it.
+
 ## [0.3.1](https://github.com/distillerylabs/gage-rs/compare/v0.3.0...v0.3.1) - 2026-11-24
 
 ### Other

@@ -16,7 +16,7 @@ expect_exit 0
 g bob -i "$(lines "$(pw bob)" "$(pw bob)")" -- identity enroll --device bob-laptop
 expect_exit 0
 BOB_CODE="$(grep -oE 'GAGE(-[A-Z0-9]{4}){4}' <<<"$OUT$ERR" | head -1)"
-BOB_KEY="$(grep -oE 'age1[0-9a-z]{58}' <<<"$OUT$ERR" | head -1)"
+BOB_KEY="$(grep -oE 'age1[0-9a-z]{58,}' <<<"$OUT$ERR" | head -1)"
 expect_true "enroll printed a code" test -n "$BOB_CODE"
 expect_true "the request is on the remote" bash -c "git -C '$R' ls-tree -r --name-only main | grep -q '^.gage/pending/'"
 expect_true "the request names neither the device nor the key in clear" \

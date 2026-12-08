@@ -43,6 +43,12 @@ remote, not write to it, or for an air-gapped transfer.
 
 `identity list` shows the keys this machine holds for a vault.
 
+A device's key is of the kind its vault holds: a post-quantum `age1pq1…`
+key in a format 4 vault (any vault `gage init` makes now), a classic
+`age1…` key in a format 3 one. `vault info` shows the format. The
+post-quantum public key is about 1,960 characters, so copy and paste it;
+[enrollment](enrollment.md) carries it for you.
+
 For the passphrase method, `identity add` also writes a wrapped identity
 file to local, device-only storage (never inside the vault's own git tree;
 see [Configuration](configuration.md) for exactly where). **Losing that
@@ -71,8 +77,10 @@ gage recovery rotate [--use NAME] [--recovery-key-out FILE]
 ```
 
 `gage init` registers a second recipient, `recovery-paper-key`, and shows
-its private key once, as text and as a QR code. It then asks you to type the
-key's last six characters back, so you know you have it. **That key is a
+its private key once, as text and as a QR code. In a vault `init` makes
+now it is a post-quantum key, `AGE-SECRET-KEY-PQ-1…`, 77 characters long.
+It then asks you to type the key's last six characters back, so you
+know you have it. **That key is a
 bare age secret: it is not encrypted, and anyone who has it can read every
 secret in the vault.** Nothing protects it but where you keep it. `gage`
 keeps no copy, so it can't be shown again. Confirm the copy you stored with
@@ -186,6 +194,9 @@ an ordinary age file encrypted to all of the vault's recipients:
 age -d -i recovery.key entries/<uuid>.age
 ```
 
+For a post-quantum (format 4) vault this needs age 1.3 or later, or rage
+0.13 or later; older age tools don't know the key type.
+
 That remains the way to read your secrets out if `gage` itself is
 unavailable.
 
@@ -231,7 +242,15 @@ The last three belong to the enrollment flow and have their own page:
 path. Every one of them that changes the recipient list (`add`, `remove`,
 `approve`) also deletes expired enrollment requests, in the same commit.
 
-- **`recipient add`** takes a bare public key and **requires `--device`**:
+- **`recipient add`** takes a bare public key **of the vault's kind**:
+  post-quantum (`age1pq1…`) for a format 4 vault, classic (`age1…`) for a
+  format 3 one. A key of the other kind is refused (exit `2`), and so is a
+  plugin recipient such as `age1yubikey1…` in a format 4 vault: one age
+  file can't be encrypted to post-quantum and classic keys together, and
+  every entry is encrypted to every recipient. Someone with only a classic
+  key makes a new one by joining the vault through
+  [enrollment](enrollment.md) or `identity add`.
+- **`recipient add` requires `--device`**:
   a public key says nothing about whose it is, and the label is what every
   later `recipient remove` and `list` addresses it by, so there's no
   sensible default to invent.
@@ -372,6 +391,26 @@ deliberately rewound past a rotation), `gage vault remove <name>` and a new
 `gage clone` make this device trust the vault as it is now, as a new device
 does. Only do this once you know why it happened: it accepts whatever the
 vault holds.
+
+## When the vault's format changes
+
+Each device also remembers the `format_version` it last saw. A vault never
+changes format in place: moving to post-quantum keys is a new vault and an
+import ([Moving a vault to post-quantum keys](vaults.md#moving-a-vault-to-post-quantum-keys)).
+So a vault whose committed format differs from the one this device
+remembers is refused, with exit `1` (`conflict`), before any prompt, read
+or write. `--yes` doesn't change that:
+
+```
+gage: the format of "team" changed from version 4 to 3 since this device last confirmed it; a vault never changes format in place, so this is refused
+```
+
+Treat it as you would [a refused vault key](#when-the-vault-key-is-refused):
+someone with push access may have rolled the vault back to classic keys.
+Ask the vault's other members, and compare with a device that still reads
+it. `gage vault remove <name>` and a new `gage clone` make this device
+trust the vault as it is now, so only do that once you know why it
+happened.
 
 ## Sharing an entry with someone else
 
