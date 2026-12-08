@@ -97,6 +97,10 @@ pub fn validate_recipient(s: &str) -> Result<(), Error> {
 /// [`validate_recipient`], and then that the key is of `kind`.
 /// The one check a caller that knows which kind its vault holds goes
 /// through: shape first, so a malformed string is reported as malformed.
+#[cfg_attr(
+    not(any(test, feature = "test-support")),
+    expect(dead_code, reason = "M1 (#268) moves the recipient boundaries onto it")
+)]
 pub fn validate_recipient_for(s: &str, kind: KeyKind) -> Result<(), Error> {
     validate_recipient(s)?;
     let found = KeyKind::of_recipient(s).expect("a valid recipient's hrp starts with age");
