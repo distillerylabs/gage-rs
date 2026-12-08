@@ -99,7 +99,10 @@ pub fn validate_recipient(s: &str) -> Result<(), Error> {
 /// through: shape first, so a malformed string is reported as malformed.
 #[cfg_attr(
     not(any(test, feature = "test-support")),
-    expect(dead_code, reason = "M1 (#268) moves the recipient boundaries onto it")
+    expect(
+        dead_code,
+        reason = "the recipient boundaries move onto it when vaults hold post-quantum keys"
+    )
 )]
 pub fn validate_recipient_for(s: &str, kind: KeyKind) -> Result<(), Error> {
     validate_recipient(s)?;
