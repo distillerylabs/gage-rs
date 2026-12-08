@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use age::secrecy::SecretString;
 use zeroize::Zeroizing;
 
+use crate::crypto::KeyKind;
 use crate::crypto::identity::Identity;
 use crate::error::{ErrorKind, HasKind};
 
@@ -150,6 +151,10 @@ pub enum Error {
     /// truncated or tampered payload.
     #[error("ciphertext is corrupt or truncated: {0}")]
     CorruptCiphertext(String),
+    /// The recipients are of more than one kind: classic and post-quantum
+    /// keys can't share a file (age refuses it), so neither can a vault.
+    #[error("a file's recipients must all be classic or all post-quantum, not a mix")]
+    MixedKeyKinds,
     #[error("encrypting: {0}")]
     Encrypt(String),
 }
@@ -159,7 +164,8 @@ impl HasKind for Error {
         match self {
             Error::NoRecipients
             | Error::MixedScryptRecipient { .. }
-            | Error::InvalidRecipient { .. } => ErrorKind::Usage,
+            | Error::InvalidRecipient { .. }
+            | Error::MixedKeyKinds => ErrorKind::Usage,
             Error::NotARecipient => ErrorKind::LockedOrAuth,
             Error::CorruptCiphertext(_) => ErrorKind::Conflict,
             Error::Encrypt(_) => ErrorKind::Internal,
@@ -199,20 +205,24 @@ pub struct Recipient {
 
 enum Kind {
     X25519(crate::crypto::x25519::Recipient),
+    Pq(crate::crypto::pq::Recipient),
     Passphrase(age::scrypt::Recipient),
 }
 
 impl Recipient {
-    /// Parses an `age1…` X25519 public key.
+    /// Parses a public key: `age1pq1…` as post-quantum, any other `age1…`
+    /// as X25519.
     pub fn parse(s: &str) -> Result<Recipient, Error> {
-        let key = s
-            .parse::<crate::crypto::x25519::Recipient>()
-            .map_err(|reason| Error::InvalidRecipient {
-                recipient: s.to_string(),
-                reason,
-            })?;
+        let invalid = |reason| Error::InvalidRecipient {
+            recipient: s.to_string(),
+            reason,
+        };
+        let kind = match KeyKind::of_recipient(s) {
+            Some(KeyKind::PostQuantum) => Kind::Pq(s.parse().map_err(invalid)?),
+            _ => Kind::X25519(s.parse().map_err(invalid)?),
+        };
         Ok(Recipient {
-            kind: Kind::X25519(key),
+            kind,
             spelling: s.to_string(),
         })
     }
@@ -241,6 +251,7 @@ impl Recipient {
     fn as_age(&self) -> &dyn age::Recipient {
         match &self.kind {
             Kind::X25519(r) => r,
+            Kind::Pq(r) => r,
             Kind::Passphrase(r) => r,
         }
     }
@@ -271,8 +282,15 @@ pub fn encrypt(plaintext: &[u8], to: &[Recipient]) -> Result<Vec<u8>, Error> {
         });
     }
     let fail = |e: &dyn std::fmt::Display| Error::Encrypt(e.to_string());
+    // A post-quantum recipient labels its stanza `postquantum` and age
+    // refuses a file whose recipients' labels differ: the second line of
+    // defence behind the callers' kind checks, typed so it can't pass for
+    // an internal failure.
     let encryptor =
-        age::Encryptor::with_recipients(to.iter().map(Recipient::as_age)).map_err(|e| fail(&e))?;
+        age::Encryptor::with_recipients(to.iter().map(Recipient::as_age)).map_err(|e| match e {
+            age::EncryptError::IncompatibleRecipients { .. } => Error::MixedKeyKinds,
+            e => fail(&e),
+        })?;
     let mut out = Vec::new();
     let mut writer = encryptor.wrap_output(&mut out).map_err(|e| fail(&e))?;
     writer.write_all(plaintext).map_err(|e| fail(&e))?;
@@ -295,7 +313,7 @@ pub fn encrypt(plaintext: &[u8], to: &[Recipient]) -> Result<Vec<u8>, Error> {
 /// # }
 /// ```
 pub fn decrypt(ciphertext: &[u8], id: &Identity) -> Result<Vec<u8>, Error> {
-    decrypt_with(ciphertext, &id.x25519()).map_err(|failure| match failure.cause {
+    decrypt_with(ciphertext, id.decryptor().as_ref()).map_err(|failure| match failure.cause {
         Cause::Header(age::DecryptError::NoMatchingKeys) => Error::NotARecipient,
         cause => Error::CorruptCiphertext(cause.to_string()),
     })
@@ -537,6 +555,68 @@ mod tests {
         let pass = Recipient::passphrase("hunter2");
         assert_eq!(pass.to_string(), PASSPHRASE_SPELLING);
         assert!(!format!("{pass:?}").contains("hunter2"));
+    }
+
+    fn pq_keypair() -> (Identity, Recipient) {
+        let id = Identity::generate_for_tests(crate::crypto::KeyKind::PostQuantum);
+        let recipient = Recipient::parse(id.recipient()).unwrap();
+        (id, recipient)
+    }
+
+    #[test]
+    fn a_post_quantum_recipient_round_trips() {
+        let (id, recipient) = pq_keypair();
+        let ct = encrypt(b"post-quantum", &[recipient]).unwrap();
+        assert_eq!(decrypt(&ct, &id).unwrap(), b"post-quantum");
+    }
+
+    #[test]
+    fn each_of_three_post_quantum_recipients_can_decrypt() {
+        let (ids, recipients): (Vec<_>, Vec<_>) = (0..3).map(|_| pq_keypair()).unzip();
+        let ct = encrypt(b"three of them", &recipients).unwrap();
+        for (i, id) in ids.iter().enumerate() {
+            assert_eq!(decrypt(&ct, id).unwrap(), b"three of them", "recipient {i}");
+        }
+    }
+
+    // Both orders: age compares every recipient's labels to the first's.
+    #[test]
+    fn mixing_classic_and_post_quantum_recipients_is_refused_typed() {
+        for pq_first in [true, false] {
+            let (classic, pq) = (keypair().1, pq_keypair().1);
+            let to = if pq_first {
+                vec![pq, classic]
+            } else {
+                vec![classic, pq]
+            };
+            let err = encrypt(b"x", &to).unwrap_err();
+            assert!(matches!(err, Error::MixedKeyKinds), "{err}");
+            assert_eq!(err.kind(), ErrorKind::Usage);
+        }
+    }
+
+    #[test]
+    fn a_post_quantum_file_is_not_readable_by_a_classic_identity() {
+        let (_, recipient) = pq_keypair();
+        let (classic, _) = keypair();
+        let ct = encrypt(b"not for you", &[recipient]).unwrap();
+        let err = decrypt(&ct, &wrap(&classic)).unwrap_err();
+        assert!(matches!(err, Error::NotARecipient), "{err}");
+    }
+
+    #[test]
+    fn a_classic_file_is_not_readable_by_a_post_quantum_identity() {
+        let (_, recipient) = keypair();
+        let (pq, _) = pq_keypair();
+        let ct = encrypt(b"not for you", &[recipient]).unwrap();
+        let err = decrypt(&ct, &pq).unwrap_err();
+        assert!(matches!(err, Error::NotARecipient), "{err}");
+    }
+
+    #[test]
+    fn a_post_quantum_recipient_renders_its_spelling() {
+        let (id, recipient) = pq_keypair();
+        assert_eq!(recipient.to_string(), id.recipient());
     }
 
     // A wrong key never looks

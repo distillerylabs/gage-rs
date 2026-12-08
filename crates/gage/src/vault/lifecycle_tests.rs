@@ -656,7 +656,15 @@ fn cloned_reports_whether_this_device_holds_an_identity() {
     assert!(!cloned.holds_identity);
 
     let m = Machine::new();
-    identityfile::create(&m.dirs, &id, NAME, "laptop-2", &passphrase()).unwrap();
+    identityfile::create(
+        &m.dirs,
+        &id,
+        NAME,
+        "laptop-2",
+        crate::crypto::KeyKind::Classic,
+        &passphrase(),
+    )
+    .unwrap();
     let cloned = Vault::clone_remote(&m.dirs, &clone_spec(&m, &remote)).unwrap();
     assert!(cloned.holds_identity);
 }

@@ -138,6 +138,7 @@ mod tests {
                 &fx.vault.id,
                 "personal",
                 DEVICE,
+                crate::crypto::KeyKind::Classic,
                 &FakePrompter::new().with_passphrase(PASSPHRASE),
             )
             .unwrap();
@@ -282,6 +283,7 @@ mod tests {
             &other,
             "other",
             DEVICE,
+            crate::crypto::KeyKind::Classic,
             &FakePrompter::new().with_passphrase(PASSPHRASE),
         )
         .unwrap();

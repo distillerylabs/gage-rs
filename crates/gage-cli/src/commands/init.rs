@@ -159,7 +159,7 @@ pub fn run(matches: &ArgMatches, io: &mut Io, prompter: &dyn Prompter) -> Result
     // the library.
     let recovery_key = match plan {
         KeyPlan::None => None,
-        KeyPlan::Show | KeyPlan::File(_) => Some(new_recovery_key()?),
+        KeyPlan::Show | KeyPlan::File(_) => Some(new_recovery_key(gage::KeyKind::Classic)?),
     };
     let spec = InitSpec {
         name: name.to_string(),

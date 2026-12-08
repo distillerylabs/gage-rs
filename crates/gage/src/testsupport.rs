@@ -4,8 +4,11 @@
 
 use std::sync::Once;
 
+use age::secrecy::ExposeSecret;
 use jiff::Timestamp;
+use zeroize::Zeroizing;
 
+use crate::crypto::KeyKind;
 use crate::crypto::crypt;
 use crate::vault::Vault;
 
@@ -57,9 +60,42 @@ pub fn file_unchecked_request(
     )
 }
 
+/// A fresh keypair of `kind`: its private key line and its recipient. For
+/// tests that need a key of a given kind without a vault to unlock.
+pub fn keypair(kind: KeyKind) -> (Zeroizing<String>, String) {
+    match kind {
+        KeyKind::Classic => {
+            let key = crate::crypto::x25519::generate();
+            (
+                Zeroizing::new(key.to_string().expose_secret().to_string()),
+                key.to_public().to_string(),
+            )
+        }
+        KeyKind::PostQuantum => {
+            let key = crate::crypto::pq::generate();
+            (
+                Zeroizing::new(key.to_string().expose_secret().to_string()),
+                key.to_public().to_string(),
+            )
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keypair_returns_a_matching_line_and_recipient_of_each_kind() {
+        for kind in [KeyKind::Classic, KeyKind::PostQuantum] {
+            let (secret, recipient) = keypair(kind);
+            assert_eq!(KeyKind::of_secret_line(secret.as_bytes()), Some(kind));
+            crate::crypto::agekey::validate_recipient_for(&recipient, kind).unwrap();
+            let line = crate::crypto::identity::KeyLine::parse(secret.as_bytes()).unwrap();
+            assert_eq!(line.recipient(), recipient, "{kind}");
+        }
+        assert_ne!(keypair(KeyKind::PostQuantum), keypair(KeyKind::PostQuantum));
+    }
 
     // The hook lowers the live factor,
     // and calling it again changes nothing.

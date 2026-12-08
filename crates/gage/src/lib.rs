@@ -55,6 +55,7 @@ pub mod testsupport;
 pub mod trust;
 pub mod vault;
 
+pub use crate::crypto::KeyKind;
 pub use crate::crypto::identity::Identity;
 pub use crate::entry::Entry;
 pub use crate::error::{ErrorKind, HasKind, Remedy};

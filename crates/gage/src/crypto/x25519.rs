@@ -1,4 +1,5 @@
-//! The one place gage names age's classic X25519 key types.
+//! The one place gage names age's classic X25519 key types: the keys of
+//! classic (format v3) vaults. Post-quantum keys are [`crate::crypto::pq`]'s.
 //!
 //! age 0.13 deprecates `age::x25519::Recipient` and
 //! `age::x25519::Identity::generate` in favour of its post-quantum `age::pq`

@@ -60,6 +60,7 @@ impl Fixture {
             &id,
             VAULT,
             DEVICE,
+            gage::KeyKind::Classic,
             &FakePrompter::new().with_passphrase(PASSPHRASE),
         )
         .unwrap();
@@ -395,7 +396,9 @@ fn a_warnings_remedy_arrives_as_its_own_case() {
     let mut edited = std::fs::read_to_string(&recipients).unwrap();
     edited.push_str(&format!(
         "{}\n",
-        gage::recovery::new_recovery_key().unwrap().pubkey
+        gage::recovery::new_recovery_key(gage::KeyKind::Classic)
+            .unwrap()
+            .pubkey
     ));
     std::fs::write(&recipients, edited).unwrap();
     let prompter = ScriptedPrompter::answering(vec![Answer::Passphrase(PASSPHRASE)]);

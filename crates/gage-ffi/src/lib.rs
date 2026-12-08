@@ -533,7 +533,7 @@ pub fn init_vault(
     // The name becomes a path component below, so it is checked first.
     gage::vault::check_name(&name).map_err(GageError::from_core)?;
     let mut recovery = with_recovery_key
-        .then(new_recovery_key)
+        .then(|| new_recovery_key(gage::KeyKind::Classic))
         .transpose()
         .map_err(GageError::from_core)?;
     let made = gage::Vault::init(

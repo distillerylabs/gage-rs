@@ -256,7 +256,7 @@ fn entry_encrypted_to_the_vault_decrypts_with_the_recovery_secret_alone() {
     fast_scrypt();
     let root = tempfile::tempdir().unwrap();
     let device = crate::crypto::x25519::generate();
-    let recovery = new_recovery_key().unwrap();
+    let recovery = new_recovery_key(crate::crypto::KeyKind::Classic).unwrap();
     let mut s = spec(&root, vec![device.to_public().to_string()]);
     s.extra_recipients = vec![extra(RECOVERY_DEVICE_LABEL, &recovery.pubkey)];
     let vault = Vault::create(&dirs_in(root.path()), &s).unwrap();

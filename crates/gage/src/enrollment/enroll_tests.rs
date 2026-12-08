@@ -362,7 +362,15 @@ fn with_no_recorded_pubkey_the_key_check_is_skipped() {
     // A key B holds but never recorded, as after `clone`: listed under the
     // name B is about to ask for.
     let p = b_prompter();
-    let key = identityfile::create(&b.dirs, &b.vault.id, "personal", B_DEVICE, &p).unwrap();
+    let key = identityfile::create(
+        &b.dirs,
+        &b.vault.id,
+        "personal",
+        B_DEVICE,
+        crate::crypto::KeyKind::Classic,
+        &p,
+    )
+    .unwrap();
     a.vault
         .add_recipient(B_DEVICE, &key, &a.unlock(), &FakePrompter::new())
         .unwrap();

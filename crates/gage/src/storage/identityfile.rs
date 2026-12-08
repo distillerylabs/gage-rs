@@ -10,10 +10,12 @@
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+use age::secrecy::SecretString;
 use zeroize::Zeroizing;
 
+use crate::crypto::KeyKind;
 use crate::crypto::crypt;
-use crate::crypto::identity::{KeyLine, SECRET_KEY_PREFIX};
+use crate::crypto::identity::KeyLine;
 use crate::error::{ErrorKind, HasKind, Remedy};
 use crate::prompter::{
     Kind, PromptError, Prompter, Purpose, UnlockRequest, UnlockResponse, Warning,
@@ -152,7 +154,7 @@ impl HasKind for UnlockError {
 /// unlock exchange, wrong-passphrase retries included) and its existing key
 /// returned, with a warning: the file is the only copy of a private key, so
 /// regenerating over it would silently destroy access nothing could
-/// restore. Otherwise a fresh X25519 keypair is generated, its private half
+/// restore. Otherwise a fresh keypair of `kind` is generated, its private half
 /// wrapped to a new passphrase asked for through `p` (purpose
 /// [`Purpose::Create`]), and written: directory 0700, file 0600, plus the
 /// marker naming `vault_name`.
@@ -165,6 +167,7 @@ pub fn create(
     vault_id: &VaultId,
     vault_name: &str,
     device: &str,
+    kind: KeyKind,
     p: &dyn Prompter,
 ) -> Result<String, UnlockError> {
     let path = paths::identity_file_path(dirs, vault_id, device)?;
@@ -177,9 +180,20 @@ pub fn create(
     }
 
     let passphrase = request_passphrase(p, Purpose::Create, vault_name, device, 1)?;
-    let key = crate::crypto::x25519::generate();
-    let recipient = key.to_public().to_string();
-    let plaintext = format_identity_file(&key, &recipient);
+    // The key's own value is dropped (and zeroed by age) at the end of each
+    // arm; only its line, a SecretString, outlives it, until wrapped.
+    let (secret, recipient) = match kind {
+        KeyKind::Classic => {
+            let key = crate::crypto::x25519::generate();
+            (key.to_string(), key.to_public().to_string())
+        }
+        KeyKind::PostQuantum => {
+            let key = crate::crypto::pq::generate();
+            (key.to_string(), key.to_public().to_string())
+        }
+    };
+    let plaintext = format_identity_file(&secret, &recipient);
+    drop(secret);
     let wrapped = crypt::encrypt(&plaintext, &[crypt::Recipient::passphrase(&passphrase)])
         .map_err(UnlockError::Wrap)?;
     // The plaintext key leaves memory as soon as it is wrapped.
@@ -424,18 +438,17 @@ fn is_wrong_passphrase(failure: &crypt::DecryptFailure) -> bool {
         )
 }
 
-/// The first `AGE-SECRET-KEY-1…` line of a decrypted identity file, copied
-/// into its own pages and validated. Lines are split in place, so the only
+/// The first private key line of a decrypted identity file, of either kind
+/// (`AGE-SECRET-KEY-1…` or `AGE-SECRET-KEY-PQ-1…`), copied into its own
+/// pages and validated. Lines are split in place, so the only
 /// copy made of the key is the one the caller will own.
 fn key_line(plaintext: &[u8]) -> Result<KeyLine, UnlockError> {
     let line = plaintext
         .split(|&b| b == b'\n')
         .map(<[u8]>::trim_ascii)
-        .find(|line| line.starts_with(SECRET_KEY_PREFIX.as_bytes()))
+        .find(|line| KeyKind::of_secret_line(line).is_some())
         .ok_or_else(|| {
-            UnlockError::CorruptIdentityFile(format!(
-                "it contains no {SECRET_KEY_PREFIX}\u{2026} line"
-            ))
+            UnlockError::CorruptIdentityFile("it contains no AGE-SECRET-KEY line".to_string())
         })?;
     KeyLine::parse(line)
         .map_err(|e| UnlockError::CorruptIdentityFile(format!("its key line does not parse: {e}")))
@@ -470,11 +483,11 @@ fn request_passphrase(
 /// age-keygen's own file format: two comments and the key, so the stock
 /// age CLI can open a gage identity file directly. Built in a buffer sized
 /// up front, so it never reallocates and leaves a stray copy of the key.
-fn format_identity_file(key: &age::x25519::Identity, recipient: &str) -> Zeroizing<Vec<u8>> {
+/// One writer for both kinds: it only needs the key's line.
+fn format_identity_file(secret: &SecretString, recipient: &str) -> Zeroizing<Vec<u8>> {
     use age::secrecy::ExposeSecret;
     // `.0` cuts to whole seconds, age-keygen's precision.
     let created = format!("{:.0}", jiff::Timestamp::now());
-    let secret = key.to_string();
     let parts: [&str; 7] = [
         "# created: ",
         &created,
@@ -519,6 +532,32 @@ fn make_private_dir(dir: &Path) -> Result<(), UnlockError> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn key_line_finds_a_line_of_either_kind() {
+        use age::secrecy::ExposeSecret;
+        let classic = crate::crypto::x25519::generate();
+        let pq = crate::crypto::pq::generate();
+        for (secret, recipient) in [
+            (classic.to_string(), classic.to_public().to_string()),
+            (pq.to_string(), pq.to_public().to_string()),
+        ] {
+            let file = format!(
+                "# created: 2026-01-02T03:04:05Z\n# public key: {recipient}\n  {}\r\n",
+                secret.expose_secret()
+            );
+            let key = key_line(file.as_bytes()).unwrap();
+            assert_eq!(key.recipient(), recipient);
+        }
+    }
+
+    #[test]
+    fn key_line_refuses_a_file_with_no_key_line() {
+        let err = key_line(b"# created: 2026-01-02T03:04:05Z\n# public key: age1x\n")
+            .err()
+            .unwrap();
+        assert!(matches!(err, UnlockError::CorruptIdentityFile(_)), "{err}");
+    }
+
     // age-keygen's header: `# created: ` then an RFC 3339 instant in UTC
     // to the whole second, the shape the stock age CLI writes.
     #[test]
@@ -526,7 +565,7 @@ mod tests {
         let key = crate::crypto::x25519::generate();
         let recipient = key.to_public().to_string();
         let before = jiff::Timestamp::now().as_second();
-        let file = format_identity_file(&key, &recipient);
+        let file = format_identity_file(&key.to_string(), &recipient);
         let after = jiff::Timestamp::now().as_second();
         let text = std::str::from_utf8(&file).unwrap();
         let first = text.lines().next().unwrap();

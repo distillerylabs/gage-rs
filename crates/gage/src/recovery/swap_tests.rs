@@ -68,8 +68,16 @@ impl Recover {
         };
         let remote = gittest::new_bare_remote();
         let id = vaultconfig::VaultId::new();
-        let owner_pubkey = identityfile::create(&dirs, &id, NAME, OWNER, &unlocks()).unwrap();
-        let key = new_recovery_key().unwrap();
+        let owner_pubkey = identityfile::create(
+            &dirs,
+            &id,
+            NAME,
+            OWNER,
+            crate::crypto::KeyKind::Classic,
+            &unlocks(),
+        )
+        .unwrap();
+        let key = new_recovery_key(crate::crypto::KeyKind::Classic).unwrap();
         let path = root.path().join("vault");
         let origin = remote.path().to_str().unwrap().to_string();
         let vault = Vault::create(
@@ -190,7 +198,9 @@ impl Recover {
 
 /// A key belonging to nothing in particular.
 pub(super) fn fresh_pubkey() -> String {
-    new_recovery_key().unwrap().pubkey
+    new_recovery_key(crate::crypto::KeyKind::Classic)
+        .unwrap()
+        .pubkey
 }
 
 /// Fails on every formatting of `err` that contains `secret`, or any
@@ -246,7 +256,7 @@ fn recovery_identity_refuses_a_device_key() {
     f.insert("first");
     // A device whose bare secret this test holds, admitted the ordinary
     // way, so every entry really is encrypted to it.
-    let desktop = new_recovery_key().unwrap();
+    let desktop = new_recovery_key(crate::crypto::KeyKind::Classic).unwrap();
     f.vault
         .add_recipient(
             "desktop-1",
@@ -277,7 +287,7 @@ fn recovery_identity_refuses_a_device_key() {
 #[test]
 fn recovery_identity_refuses_strangers_and_garbage() {
     let f = Recover::new();
-    let stranger = new_recovery_key().unwrap();
+    let stranger = new_recovery_key(crate::crypto::KeyKind::Classic).unwrap();
 
     let err = f
         .vault
@@ -351,7 +361,7 @@ fn recovery_identity_warns_like_unlock_when_the_page_lock_fails() {
 #[test]
 fn recovery_errors_never_quote_the_secret() {
     let f = Recover::new();
-    let stranger = new_recovery_key().unwrap();
+    let stranger = new_recovery_key(crate::crypto::KeyKind::Classic).unwrap();
     let mangled = format!("X{}", f.key().secret.as_str());
     let truncated = f.key().secret[..f.key().secret.len() - 1].to_string();
 
@@ -411,7 +421,7 @@ fn recover_device_swaps_the_list_in_one_commit() {
     f.insert("first");
     f.insert("second");
     let device = fresh_pubkey();
-    let next = new_recovery_key().unwrap();
+    let next = new_recovery_key(crate::crypto::KeyKind::Classic).unwrap();
     let (before, commits) = (f.head(), f.commits());
 
     let res = f
@@ -476,7 +486,7 @@ fn recover_device_swaps_the_list_in_one_commit() {
 fn recover_device_retires_the_used_key_for_future_writes() {
     let f = Recover::new();
     f.insert("first");
-    let next = new_recovery_key().unwrap();
+    let next = new_recovery_key(crate::crypto::KeyKind::Classic).unwrap();
     let used = f.key().secret.to_string();
 
     f.recover(
@@ -511,8 +521,8 @@ fn recover_device_lets_the_new_device_read() {
     let f = Recover::new();
     f.insert("first");
     f.insert("second");
-    let replacement = new_recovery_key().unwrap();
-    let next = new_recovery_key().unwrap();
+    let replacement = new_recovery_key(crate::crypto::KeyKind::Classic).unwrap();
+    let next = new_recovery_key(crate::crypto::KeyKind::Classic).unwrap();
 
     f.recover(
         &RecoverSpec {
@@ -1044,7 +1054,7 @@ fn rotate_recovery_key_swaps_in_one_commit() {
     let f = Recover::new();
     f.insert("first");
     f.insert("second");
-    let next = new_recovery_key().unwrap();
+    let next = new_recovery_key(crate::crypto::KeyKind::Classic).unwrap();
     let old = f.key().secret.to_string();
     let (before, commits) = (f.head(), f.commits());
 
@@ -1083,7 +1093,7 @@ fn rotate_recovery_key_swaps_in_one_commit() {
 fn rotate_recovery_key_creates_one_when_there_is_none() {
     let f = Recover::without_recovery_key();
     f.insert("first");
-    let next = new_recovery_key().unwrap();
+    let next = new_recovery_key(crate::crypto::KeyKind::Classic).unwrap();
 
     let res = f.rotate(&next.pubkey, &FakePrompter::new()).unwrap();
 

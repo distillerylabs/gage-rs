@@ -10,6 +10,7 @@
 //! round-trips its config. That is also why this is not the `age` crate's
 //! X25519 parser (ADR-0022).
 
+use crate::crypto::{KeyKind, PQ_RECIPIENT_HRP};
 use crate::error::{ErrorKind, HasKind};
 
 /// Bech32's 32-character data alphabet.
@@ -17,6 +18,12 @@ const CHARSET: &str = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
 
 /// Bech32's own string-length cap (BIP-173).
 const MAX_LENGTH: usize = 90;
+
+/// The exact length of a post-quantum (`age1pq1…`) recipient: a 1,216-byte
+/// X-Wing public key, far past Bech32's own cap, which age lifts for it.
+/// Exact rather than a ceiling, because every such key is this long.
+/// `pq_recipient_length_is_a_real_keys` derives it from a generated key.
+const PQ_RECIPIENT_LENGTH: usize = 1959;
 
 /// The polymod target for standard Bech32 (Bech32m's differs); age
 /// recipients use standard Bech32.
@@ -35,6 +42,11 @@ pub enum Reason {
     NonPrintableHrp,
     NotInCharset(char),
     Checksum,
+    /// Well-formed, but not the kind of key the caller needs.
+    WrongKind {
+        expected: KeyKind,
+        found: KeyKind,
+    },
 }
 
 impl std::fmt::Display for Reason {
@@ -51,6 +63,9 @@ impl std::fmt::Display for Reason {
             }
             Reason::NotInCharset(c) => write!(f, "character {c:?} is not in the Bech32 charset"),
             Reason::Checksum => f.write_str("checksum mismatch"),
+            Reason::WrongKind { expected, found } => {
+                write!(f, "a {found} key where a {expected} one is required")
+            }
         }
     }
 }
@@ -79,8 +94,28 @@ pub fn validate_recipient(s: &str) -> Result<(), Error> {
     })
 }
 
+/// [`validate_recipient`], and then that the key is of `kind`.
+/// The one check a caller that knows which kind its vault holds goes
+/// through: shape first, so a malformed string is reported as malformed.
+pub fn validate_recipient_for(s: &str, kind: KeyKind) -> Result<(), Error> {
+    validate_recipient(s)?;
+    let found = KeyKind::of_recipient(s).expect("a valid recipient's hrp starts with age");
+    if found != kind {
+        return Err(Error {
+            recipient: s.to_string(),
+            reason: Reason::WrongKind {
+                expected: kind,
+                found,
+            },
+        });
+    }
+    Ok(())
+}
+
 fn check(s: &str) -> Result<(), Reason> {
-    if s.len() < 8 || s.len() > MAX_LENGTH {
+    // The longest legal string bounds the work before anything else is
+    // looked at; the per-hrp cap follows once the hrp is known.
+    if s.len() < 8 || s.len() > PQ_RECIPIENT_LENGTH {
         return Err(Reason::WrongLength);
     }
     let lower = s.to_lowercase();
@@ -94,6 +129,14 @@ fn check(s: &str) -> Result<(), Reason> {
     let (hrp, data) = (&lower[..sep], &lower[sep + 1..]);
     if !hrp.starts_with("age") {
         return Err(Reason::NotAge(hrp.to_string()));
+    }
+    let length_ok = if hrp == PQ_RECIPIENT_HRP {
+        s.len() == PQ_RECIPIENT_LENGTH
+    } else {
+        s.len() <= MAX_LENGTH
+    };
+    if !length_ok {
+        return Err(Reason::WrongLength);
     }
     if !is_printable_ascii(hrp) {
         return Err(Reason::NonPrintableHrp);
@@ -205,6 +248,81 @@ mod tests {
         assert!(validate_recipient(identity).is_err());
         let long = format!("age1{}", "q".repeat(MAX_LENGTH));
         assert_eq!(reason(&long), Reason::WrongLength);
+    }
+
+    // The post-quantum cap is exact, and derived from a real key rather
+    // than worked out by hand.
+    #[test]
+    fn pq_recipient_length_is_a_real_keys() {
+        let spelling = crate::crypto::pq::generate().to_public().to_string();
+        assert_eq!(spelling.len(), PQ_RECIPIENT_LENGTH);
+    }
+
+    #[test]
+    fn validate_recipient_accepts_a_post_quantum_recipient() {
+        let spelling = crate::crypto::pq::generate().to_public().to_string();
+        assert_eq!(validate_recipient(&spelling), Ok(()));
+        assert_eq!(validate_recipient(&spelling.to_uppercase()), Ok(()));
+    }
+
+    #[test]
+    fn validate_recipient_refuses_a_truncated_or_overlong_post_quantum_recipient() {
+        let spelling = crate::crypto::pq::generate().to_public().to_string();
+        let truncated = &spelling[..spelling.len() - 1];
+        let overlong = format!("{spelling}q");
+        let way_overlong = format!("{spelling}{}", "q".repeat(500));
+        for s in [truncated, &overlong, &way_overlong] {
+            assert_eq!(reason(s), Reason::WrongLength, "{} chars", s.len());
+        }
+    }
+
+    // Raising the cap for one HRP must not raise it for the others.
+    #[test]
+    fn a_classic_or_plugin_recipient_keeps_the_bech32_cap() {
+        let classic = format!("age1{}", "q".repeat(MAX_LENGTH - 3));
+        let plugin = format!("age1yubikey1{}", "q".repeat(MAX_LENGTH - 11));
+        for s in [classic, plugin] {
+            assert_eq!(s.len(), MAX_LENGTH + 1);
+            assert_eq!(reason(&s), Reason::WrongLength, "{s}");
+        }
+    }
+
+    #[test]
+    fn validate_recipient_for_accepts_the_matching_kind() {
+        let pq = crate::crypto::pq::generate().to_public().to_string();
+        assert_eq!(
+            validate_recipient_for(VALID_X25519, KeyKind::Classic),
+            Ok(())
+        );
+        assert_eq!(validate_recipient_for(&pq, KeyKind::PostQuantum), Ok(()));
+        // A plugin recipient is classic, as before.
+        assert_eq!(
+            validate_recipient_for(VALID_PLUGIN, KeyKind::Classic),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn validate_recipient_for_refuses_the_other_kind() {
+        let pq = crate::crypto::pq::generate().to_public().to_string();
+        for (s, expected, found) in [
+            (VALID_X25519, KeyKind::PostQuantum, KeyKind::Classic),
+            (VALID_PLUGIN, KeyKind::PostQuantum, KeyKind::Classic),
+            (pq.as_str(), KeyKind::Classic, KeyKind::PostQuantum),
+        ] {
+            let err = validate_recipient_for(s, expected).unwrap_err();
+            assert_eq!(err.reason, Reason::WrongKind { expected, found }, "{s}");
+            assert_eq!(err.kind(), ErrorKind::Usage);
+            assert!(err.to_string().contains(&format!("{found} key")), "{err}");
+        }
+    }
+
+    // A malformed string is reported as malformed, whichever kind was
+    // asked for: shape comes before kind.
+    #[test]
+    fn validate_recipient_for_reports_shape_before_kind() {
+        let err = validate_recipient_for("not-an-age-key", KeyKind::PostQuantum).unwrap_err();
+        assert_eq!(err.reason, Reason::NoSeparator);
     }
 
     // A space has no

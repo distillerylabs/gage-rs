@@ -100,6 +100,7 @@ impl Device {
                 &id,
                 name,
                 DEVICE,
+                crate::crypto::KeyKind::Classic,
                 &FakePrompter::new().with_passphrase(PASSPHRASE),
             )
             .unwrap();

@@ -47,7 +47,15 @@ impl SyncVault {
         };
         let remote = gittest::new_bare_remote();
         let id = vaultconfig::VaultId::new();
-        let pubkey = identityfile::create(&dirs, &id, NAME, DEVICE, &unlocks()).unwrap();
+        let pubkey = identityfile::create(
+            &dirs,
+            &id,
+            NAME,
+            DEVICE,
+            crate::crypto::KeyKind::Classic,
+            &unlocks(),
+        )
+        .unwrap();
         let path = root.path().join("vault");
         let origin = remote.path().to_str().unwrap().to_string();
         let vault = Vault::create(

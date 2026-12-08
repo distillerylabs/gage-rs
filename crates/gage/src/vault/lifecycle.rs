@@ -298,8 +298,14 @@ impl Vault {
         // checks it after the key exists, and the rollback covers it.
         create.validate_without_device_key()?;
 
-        let pubkey =
-            identityfile::create(dirs, &create.id, &create.name, &create.device, prompter)?;
+        let pubkey = identityfile::create(
+            dirs,
+            &create.id,
+            &create.name,
+            &create.device,
+            crate::crypto::KeyKind::Classic,
+            prompter,
+        )?;
         after_identity_created(&create.id);
         // This device's key leads: create labels the first recipient with
         // the device name.

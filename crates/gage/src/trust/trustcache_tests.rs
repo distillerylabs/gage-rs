@@ -51,7 +51,15 @@ impl TrustVault {
             state: root.path().join("state"),
         };
         let id = vaultconfig::VaultId::new();
-        let pubkey = identityfile::create(&dirs, &id, NAME, DEVICE, &unlocking()).unwrap();
+        let pubkey = identityfile::create(
+            &dirs,
+            &id,
+            NAME,
+            DEVICE,
+            crate::crypto::KeyKind::Classic,
+            &unlocking(),
+        )
+        .unwrap();
         let path = root.path().join("vault");
         let vault = Vault::create(
             &dirs,

@@ -111,7 +111,14 @@ impl Vault {
             });
         }
 
-        let pubkey = identityfile::create(self.dirs(), &self.id, &self.name, device, prompter)?;
+        let pubkey = identityfile::create(
+            self.dirs(),
+            &self.id,
+            &self.name,
+            device,
+            crate::crypto::KeyKind::Classic,
+            prompter,
+        )?;
         // Passphrase, not what global config or the vault's default says:
         // the payload's method describes how this device stores its key,
         // and `create` has just written (or unlocked) a passphrase-wrapped
