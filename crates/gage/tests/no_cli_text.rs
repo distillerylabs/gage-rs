@@ -23,6 +23,7 @@ const COMMIT_SUBJECTS: &[&str] = &[
     "gage: recipient repair",
     "gage: recovery rotate",
     "gage: recovery enroll ",
+    "gage: vault import",
 ];
 
 /// What's wrong with one line of library code, if anything.

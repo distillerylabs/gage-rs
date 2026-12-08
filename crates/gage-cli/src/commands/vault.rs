@@ -1,8 +1,8 @@
-//! `gage vault list/info/remove/set-default`: list, inspect, forget, or
-//! re-point vaults already registered. See "Vault lifecycle" in the design
+//! `gage vault list/info/remove/set-default/import`: list, inspect, forget,
+//! or re-point vaults already registered, or fill a new one from an old one. See "Vault lifecycle" in the design
 //! doc.
 
-use clap::ArgMatches;
+use clap::{Arg, ArgMatches};
 use gage::Prompter;
 use gage::Vault;
 use gage::storage::config::{self, VaultEntry};
@@ -10,7 +10,8 @@ use gage::storage::identityfile;
 use gage::trust::orphan::{self, KeepReason, OrphanCheck};
 use gage::trust::trustcache;
 
-use super::{arg, dirs, load_global, out};
+use super::entry::with_unlocked;
+use super::{arg, dirs, load_global, open_registered, out};
 use crate::Io;
 use crate::error::CliError;
 
@@ -49,6 +50,7 @@ pub fn info(matches: &ArgMatches, io: &mut Io) -> Result<(), CliError> {
         format!("type: {}", info.vault_type),
         format!("method: {}", info.method),
         format!("recipients: {}", info.recipients),
+        format!("format: {}", format_line(info.format_version)),
     ];
     if let Some(git) = info.git {
         lines.push(format!(
@@ -154,6 +156,75 @@ fn offer_orphaned_identity(
             }
         }
     }
+}
+
+/// `vault info`'s format line: the version, and which kind of key it means
+/// (ADR-0087). A classic vault points at the way off it.
+fn format_line(version: i64) -> String {
+    match version {
+        3 => "3 (classic keys; see `gage vault import`)".to_string(),
+        4 => "4 (post-quantum keys)".to_string(),
+        // `info` validated the config, so this is a version this build
+        // reads but doesn't name yet.
+        other => other.to_string(),
+    }
+}
+
+pub const IMPORT_LONG_ABOUT: &str =
+    "Copy every entry of a classic-key vault into a new post-quantum one.
+
+Moves a format 3 vault (classic keys) to format 4 (post-quantum keys). Create
+the new vault with `gage init` first, then import into it while it is still
+empty. Every entry keeps its title, description, value, fields and dates; its
+history does not carry over. The import is one commit: if anything fails, the
+new vault is left as it was.
+
+The old vault is not changed. Once you have checked the new one, forget the
+old one with `gage vault remove`. Anything already pushed under classic keys
+stays as exposed as it was, so rotate the secrets that matter.";
+
+pub fn import_flags() -> Vec<Arg> {
+    vec![
+        Arg::new("from")
+            .long("from")
+            .value_name("string")
+            .required(true)
+            .help("classic-key (format 3) vault to copy from (required)"),
+        Arg::new("to")
+            .long("to")
+            .value_name("string")
+            .help("empty post-quantum (format 4) vault to copy into (default: the current vault)"),
+    ]
+}
+
+/// Opens both vaults and runs the library's version checks before either
+/// is unlocked, so a wrong pair is refused before any passphrase is asked.
+/// Both are then unlocked: the source to read, the destination to stamp
+/// each entry with its MAC key (ADR-0065).
+pub fn import(matches: &ArgMatches, io: &mut Io, prompter: &dyn Prompter) -> Result<(), CliError> {
+    let (_, global) = load_global(io)?;
+    let from = arg(matches, "from");
+    let to = global.name_or_current(matches.get_one::<String>("to").map(String::as_str))?;
+    let dirs = dirs(io)?;
+    let source = open_registered(&dirs, from)?;
+    let dest = open_registered(&dirs, to)?;
+    dest.check_import_from(&source)?;
+    let result = with_unlocked(&source, prompter, |source_identity| {
+        with_unlocked(&dest, prompter, |identity| {
+            Ok(dest.import_from(&source, source_identity, identity, prompter)?)
+        })
+    })?;
+    let n = result.imported.len();
+    let noun = if n == 1 { "entry" } else { "entries" };
+    out(
+        io,
+        &[format!("gage: imported {n} {noun} from {from} into {to}")],
+    );
+    let _ = writeln!(
+        io.stderr,
+        "gage: {from:?} is unchanged. Once you have checked {to:?}, forget the old vault with `gage vault remove {from}`. Anything already pushed under its classic keys stays exposed, so rotate the secrets that matter (see \"Moving a vault to post-quantum keys\" in the vault docs)."
+    );
+    Ok(())
 }
 
 pub fn set_default(matches: &ArgMatches, io: &mut Io) -> Result<(), CliError> {

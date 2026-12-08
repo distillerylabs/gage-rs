@@ -995,7 +995,7 @@ fn vault_info_by_name_reports_expected_fields() {
     assert_eq!(
         r.stdout,
         format!(
-            "name: personal\nid: {id}\ntype: git\nmethod: passphrase\nrecipients: 3\nremote: (none)\nstatus: clean\n"
+            "name: personal\nid: {id}\ntype: git\nmethod: passphrase\nrecipients: 3\nformat: 4 (post-quantum keys)\nremote: (none)\nstatus: clean\n"
         )
     );
 }

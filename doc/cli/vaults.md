@@ -201,7 +201,9 @@ gage vault info [<name>]
 marked `*`.
 
 `vault info` shows a vault's name, id, type, default method, recipient
-count, and (for the `git` type) its remote and clean/dirty status. With no
+count, format, and (for the `git` type) its remote and clean/dirty status.
+A format 3 vault holds classic keys; `gage vault import` moves its entries
+into a new format 4 (post-quantum) vault. With no
 name it reports on the default vault.
 
 ```
@@ -211,6 +213,7 @@ id: 208a0837-10f0-4024-b564-ffadc204c69f
 type: git
 method: passphrase
 recipients: 1
+format: 4 (post-quantum keys)
 remote: (none)
 status: clean
 ```

@@ -243,6 +243,8 @@ mod help_snapshot_tests;
 #[cfg(test)]
 mod identity_cli_tests;
 #[cfg(test)]
+mod import_cli_tests;
+#[cfg(test)]
 mod init_identity_tests;
 #[cfg(test)]
 mod init_recoverykey_tests;

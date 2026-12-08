@@ -32,7 +32,9 @@ use crate::trust::recipient::exists;
 pub use crate::storage::identityfile::UnlockError;
 
 mod identities;
+mod import;
 pub use identities::{IdentityAddError, ListIdentitiesError, LocalIdentity};
+pub use import::{IMPORT_COMMIT_MESSAGE, ImportError, ImportResult};
 mod lifecycle;
 pub use lifecycle::{
     CloneError, CloneSpec, Cloned, InitError, InitRollbackError, InitSpec, Initialized,
@@ -40,6 +42,8 @@ pub use lifecycle::{
 mod removal;
 pub use removal::{CloneRemoval, KeptClone, LocalOnly, RemoveError, RemoveOptions, Removed};
 
+#[cfg(test)]
+pub(crate) mod import_tests;
 #[cfg(test)]
 pub(crate) mod keykind_tests;
 #[cfg(test)]
