@@ -10,6 +10,7 @@ Vault lifecycle:
   vault info [name]         Show a vault's type, method, recipient count, and (for git) remote/status
   vault remove <name>       Forget a vault locally, leaving its files untouched
   vault set-default <name>  Change which vault is used when none is given
+  vault import              Copy every entry of a classic-key vault into a new post-quantum one
 
 Identity:
   identity add              Register this device's identity and print its public key

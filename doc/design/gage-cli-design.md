@@ -382,6 +382,18 @@ policy dressed up as a constraint, and enforcing it would buy nothing:
 the recipient list is what determines who can read the vault, and it
 can't tell you how any of those keys are stored anyway.
 
+**Except for the key's kind, which is per-vault.** A format 4 vault holds
+only post-quantum (`age1pq1…`) recipients, and so can't hold a classic
+X25519 key or a plugin recipient such as `age1yubikey1...`
+([ADR-0087](../decisions/0087-format-v4-post-quantum-recipients.md)). age
+labels a post-quantum stanza `postquantum` and refuses to encrypt one
+file to a labelled recipient alongside an unlabelled one, so mixing them
+would only weaken the file to its classic stanza. Since every entry is
+encrypted to every recipient, the vault is all one kind or all the
+other. That constrains which *key* a device holds, not how it holds it:
+the method stays per-device. A hardware method for a format 4 vault
+needs a post-quantum plugin, which doesn't exist yet.
+
 This follows directly from the `identity`/`recipient` split (see "A few
 decisions worth calling out"). A *recipient* is public, vault-side, and
 committed. An *identity* is how one device proves it holds the matching
@@ -634,7 +646,8 @@ That something is a per-device, per-vault identity file:
 $GAGE_DATA/identities/<vault-id>/<device>.age
 ```
 
-— an age-encrypted file wrapping this device's X25519 private key (for
+— an age-encrypted file wrapping this device's private key, post-quantum
+in a format 4 vault and X25519 in a format 3 one (for
 `passphrase`, wrapped via age's own scrypt passphrase recipient; for
 `age-key`, the file *is* the raw key material, protected only by
 filesystem permissions). `<device>` is the same identity name registered
@@ -745,13 +758,20 @@ isn't unsafe), but that's a manual, user-owned choice, not something
 
 ### Recovery key at `init`
 
-`gage init` generates a second X25519 keypair by default and registers its
+`gage init` generates a second keypair by default (post-quantum, since
+`init` makes a format 4 vault) and registers its
 public key as the `recovery-paper-key` recipient, so that a new vault is
 never one lost identity file away from unreadable. The private key is
 shown **once**, after the vault exists, and `gage` keeps no copy — the
 "recovery problem, not a backup problem" stance above is unchanged, this
 only makes the second way in exist from the first commit.
 
+- **Post-quantum keys don't change the paper.** A post-quantum identity is
+  a 32-byte seed, so the secret (`AGE-SECRET-KEY-PQ-1…`) is about 77
+  characters, close to the classic key's 74. The QR code and the
+  six-character re-type are unchanged. Only the *public* key is large
+  (about 1,960 characters), and nobody copies that by hand: it goes
+  straight into the recipient list.
 - **It is a bare age secret, not passphrase-wrapped.** Security rests on
   physical custody, which is why the output and the user docs state the
   storage rules plainly. A passphrase-wrapped variant would add a second
@@ -775,7 +795,7 @@ only makes the second way in exist from the first commit.
   enroll`, enrollment approval or `recovery enroll`, whether or not the
   vault has a recovery key. The reservation is what makes `recovery
   rotate`'s eviction safe — rotate cannot tell a recovery key from any
-  other X25519 key, the label *is* the distinction, so a device sitting
+  other key, the label *is* the distinction, so a device sitting
   under it would be dropped and the vault re-encrypted to the new paper key
   alone. It is deliberately not part of `devicename.Valid`: the label is a
   perfectly valid name, and the recovery recipient itself is written under

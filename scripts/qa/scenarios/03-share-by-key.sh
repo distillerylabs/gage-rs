@@ -26,7 +26,7 @@ expect_exit 1
 step "bob registers an identity and gets a public key"
 g bob -i "$(lines "$(pw bob)" "$(pw bob)")" -- identity add --device bob-laptop
 expect_exit 0
-BOB_KEY="$(grep -oE 'age1[0-9a-z]{58}' <<<"$OUT$ERR" | head -1)"
+BOB_KEY="$(grep -oE 'age1[0-9a-z]{58,}' <<<"$OUT$ERR" | head -1)"
 expect_true "identity add printed an age public key" test -n "$BOB_KEY"
 g bob -- identity list
 expect_exit 0
@@ -70,7 +70,7 @@ expect_no_err 'changed since this device last confirmed it'
 step "alice adds carol behind bob's back; bob's pull warns"
 g carol -- clone "$R" --device carol-laptop
 g carol -i "$(lines "$(pw carol)" "$(pw carol)")" -- identity add --device carol-laptop
-CAROL_KEY="$(grep -oE 'age1[0-9a-z]{58}' <<<"$OUT$ERR" | head -1)"
+CAROL_KEY="$(grep -oE 'age1[0-9a-z]{58,}' <<<"$OUT$ERR" | head -1)"
 expect_true "identity add printed an age public key" test -n "$CAROL_KEY"
 g alice -i "$(unlock alice)" -- recipient add "$CAROL_KEY" --device carol-laptop
 expect_exit 0

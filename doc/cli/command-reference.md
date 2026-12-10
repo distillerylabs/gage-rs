@@ -32,9 +32,10 @@ session, `use <vault>` sets the session's current vault instead, and
 | `init <name> [--dir PATH] [--remote URL] [--type git] [--method passphrase] [--device NAME] [--recipient PUBKEY ...] [--no-recovery-key \| --recovery-key-out FILE]` | Create a new vault and, by default, an offline recovery key shown once. **One-shot only.** |
 | `clone <remote-url> [--name NAME] [--dir PATH] [--device NAME]` | Clone an existing vault from a remote; offers to enroll this device. **One-shot only.** |
 | `vault list` | List registered vaults. |
-| `vault info [<name>]` | Show a vault's name, id, type, method, recipient count, and (for git) remote/status. |
+| `vault info [<name>]` | Show a vault's name, id, type, method, recipient count, format, and (for git) remote/status. |
 | `vault remove <name>` | Forget a vault locally, leaving its files untouched. |
 | `vault set-default <name>` | Change which vault is used when none is given. |
+| `vault import --from NAME [--to NAME]` | Copy every entry of a classic-key (format 3) vault into an empty post-quantum (format 4) one, in one commit. The old vault is left unchanged. **One-shot only.** |
 
 Details: [Vaults](vaults.md).
 
