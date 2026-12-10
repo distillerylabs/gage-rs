@@ -3,3 +3,4 @@
 # endings (doc/format/README.md).
 tests/fixtures/format-v2/** -text
 tests/fixtures/format-v3/** -text
+tests/fixtures/format-v4/** -text

@@ -55,6 +55,7 @@ pub mod testsupport;
 pub mod trust;
 pub mod vault;
 
+pub use crate::crypto::KeyKind;
 pub use crate::crypto::identity::Identity;
 pub use crate::entry::Entry;
 pub use crate::error::{ErrorKind, HasKind, Remedy};
@@ -71,5 +72,9 @@ mod format_v2_tests;
 mod format_v3_bytes_tests;
 #[cfg(test)]
 mod format_v3_tests;
+#[cfg(test)]
+mod format_v4_bytes_tests;
+#[cfg(test)]
+mod format_v4_tests;
 #[cfg(test)]
 mod session_tests;

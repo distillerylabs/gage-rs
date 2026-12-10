@@ -8,6 +8,7 @@ Available Commands:
   info         Show a vault's type, method, recipient count, and (for git) remote/status
   remove       Forget a vault locally, leaving its files untouched
   set-default  Change which vault is used when none is given
+  import       Copy every entry of a classic-key vault into a new post-quantum one
 
 Options:
   -h, --help  Print help

@@ -268,7 +268,7 @@ fn run_verify(env: &Env, pasted: &str) -> (CliResult, FakePrompter) {
 
 /// A well-formed key no vault here lists.
 fn stranger() -> String {
-    gage::recovery::new_recovery_key()
+    gage::recovery::new_recovery_key(gage::storage::vaultconfig::CREATE_KEY_KIND)
         .unwrap()
         .secret
         .to_string()
@@ -327,7 +327,9 @@ fn recovery_verify_rejects_a_key_that_is_not_a_recipient() {
 fn recovery_verify_rejects_a_malformed_key() {
     let env = Env::new();
     init_vault_with_recovery_key_file(&env, VAULT);
-    let public = gage::recovery::new_recovery_key().unwrap().pubkey;
+    let public = gage::recovery::new_recovery_key(gage::storage::vaultconfig::CREATE_KEY_KIND)
+        .unwrap()
+        .pubkey;
     for bad in ["", "not a key", &public] {
         let (r, _) = run_verify(&env, bad);
         assert_eq!(r.code, ExitCode::Usage, "{bad:?}: {}", r.stderr);
@@ -373,7 +375,8 @@ fn recovery_verify_distinguishes_decrypting_from_enrolling() {
     let env = Env::new();
     let pasted = init_vault_with_recovery_key_file(&env, VAULT);
     // A hand-rolled backup: an ordinary recipient, not under the label.
-    let spare = gage::recovery::new_recovery_key().unwrap();
+    let spare =
+        gage::recovery::new_recovery_key(gage::storage::vaultconfig::CREATE_KEY_KIND).unwrap();
     env.ok(&[
         "recipient",
         "add",
@@ -620,7 +623,8 @@ fn recovery_enroll_is_listed_in_help() {
 fn recovery_verify_distinguishes_decrypting_from_enrolling_and_enroll_agrees() {
     let env = Env::new();
     init_vault_with_recovery_key_file(&env, VAULT);
-    let spare = gage::recovery::new_recovery_key().unwrap();
+    let spare =
+        gage::recovery::new_recovery_key(gage::storage::vaultconfig::CREATE_KEY_KIND).unwrap();
     env.ok(&[
         "recipient",
         "add",
@@ -651,15 +655,15 @@ fn labels(env: &Env) -> Vec<String> {
 /// Decrypts the vault's one entry with `secret` alone, as `age -d -i`
 /// would, and returns the plaintext.
 fn decrypt_the_entry_with(env: &Env, secret: &str) -> String {
-    let identity: age::x25519::Identity = secret.parse().unwrap();
     let entries: Vec<_> = std::fs::read_dir(env.entry(VAULT).path.join("entries"))
         .unwrap()
         .flatten()
         .map(|e| e.path())
         .collect();
     assert_eq!(entries.len(), 1, "{entries:?}");
-    let plaintext = age::decrypt(&identity, &std::fs::read(&entries[0]).unwrap())
-        .expect("that key does not decrypt the entry");
+    let plaintext =
+        crate::init_recoverykey_tests::decrypt_with(secret, &std::fs::read(&entries[0]).unwrap())
+            .expect("that key does not decrypt the entry");
     String::from_utf8(plaintext).unwrap()
 }
 
@@ -968,7 +972,11 @@ fn recovery_enroll_restores_the_displaced_identity_when_the_swap_fails() {
     let original = std::fs::read(&file).unwrap();
     let path = env.entry(VAULT).path;
     let mut listed = gage::trust::recipient::load(&path.join(".age-recipients")).unwrap();
-    listed.push(gage::recovery::new_recovery_key().unwrap().pubkey);
+    listed.push(
+        gage::recovery::new_recovery_key(gage::storage::vaultconfig::CREATE_KEY_KIND)
+            .unwrap()
+            .pubkey,
+    );
     gage::trust::recipient::save(&path.join(".age-recipients"), &listed).unwrap();
     gage::sync::gitrepo::commit_all(&path, "diverge the recipient files").unwrap();
     let commits = gage::sync::gitrepo::commit_count(&path).unwrap();
@@ -1317,7 +1325,8 @@ fn no_command_lets_a_device_take_the_recovery_label() {
     // recipient add.
     let env = Env::new();
     init_vault_with_recovery_key_file(&env, VAULT);
-    let spare = gage::recovery::new_recovery_key().unwrap();
+    let spare =
+        gage::recovery::new_recovery_key(gage::storage::vaultconfig::CREATE_KEY_KIND).unwrap();
     let r = env.run(&[
         "recipient",
         "add",

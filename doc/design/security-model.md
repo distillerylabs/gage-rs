@@ -18,6 +18,17 @@ lose or expose, and keep independent backups.
   to the repository but no vault key sees only opaque `.age` files with
   random names. Titles, descriptions and categories are inside the encrypted
   payload, and no filename or directory structure encodes vault contents.
+- **New vaults resist harvest-now-decrypt-later.** A vault `gage init`
+  makes (format 4) uses hybrid post-quantum keys, ML-KEM-768 combined with
+  X25519, for every device, the recovery key, and so for every entry and
+  the vault key. Ciphertext recorded today stays closed to a future
+  quantum computer unless both halves are broken. A vault holds keys of
+  one kind only, and a classic key is refused wherever one could get in:
+  `recipient add`, enrollment approval, recovery, `init --recipient`, and
+  a committed or merged config
+  ([ADR-0087](../decisions/0087-format-v4-post-quantum-recipients.md)).
+  A device also refuses a vault whose `format_version` changed in place,
+  so a rollback to classic keys is refused, not confirmed.
 - **Only a vault member can write an entry gage accepts.** age alone doesn't
   give this: encrypting takes only the public keys, which are committed.
   Every entry therefore carries an HMAC tag under a per-vault key that is
@@ -114,6 +125,18 @@ lose or expose, and keep independent backups.
   authenticate through ssh-agent only, never from key files, and an SSH host
   that is an alias in `~/.ssh/config` is refused with an explanation
   ([ADR-0015](../decisions/0015-ssh.md)).
+- **A format 3 vault is classic.** A vault made before format 4 uses
+  X25519 keys only. Everything in it, on its remote, in its git history
+  and in every clone and backup, is open to anyone who records it now and
+  later has a large enough quantum computer. gage still reads and writes
+  it, and moving off it is the user's step: a new vault and
+  `gage vault import`
+  ([Moving a vault to post-quantum keys](../cli/vaults.md#moving-a-vault-to-post-quantum-keys)).
+- **Import doesn't protect what was already pushed.** It copies entries
+  into a new vault and leaves the old one as it was. Old commits on a
+  format 3 remote stay classic ciphertext, and nothing gage does can reach
+  copies someone else already holds. The docs advise rotating the secrets
+  that matter and deleting the old remote.
 - **Entries carry no format version of their own.** The vault's
   `format_version` governs them; see [doc/format/](../format/README.md).
 
@@ -147,5 +170,11 @@ Known, bounded, and not fixed on purpose.
   request.** The cost is bounded by a work-factor cap and a limit of 32
   requests per run ([ADR-0026](../decisions/0026-enroll-scrypt-cap.md),
   [ADR-0040](../decisions/0040-enroll-seal-cost.md)).
+- **Post-quantum stanzas are large.** Each entry carries about 1.5 KB per
+  recipient, against about 0.1 KB for X25519. A vault with many recipients
+  is bigger to clone, and the commands that re-encrypt every entry
+  (`recipient add` and `remove`, enrollment approval, `recovery enroll`
+  and `rotate`) take longer
+  ([ADR-0087](../decisions/0087-format-v4-post-quantum-recipients.md)).
 - **Decryption of an identity file is only as strong as its passphrase.** The
   scrypt work factor is 2^19 ([ADR-0024](../decisions/0024-scrypt-hook.md)).

@@ -15,7 +15,7 @@ put alice Old old-value
 for p in bob carol; do
     g "$p" -- clone "$R" --device "$p-laptop"
     g "$p" -i "$(lines "$(pw "$p")" "$(pw "$p")")" -- identity add --device "$p-laptop"
-    key="$(grep -oE 'age1[0-9a-z]{58}' <<<"$OUT$ERR" | head -1)"
+    key="$(grep -oE 'age1[0-9a-z]{58,}' <<<"$OUT$ERR" | head -1)"
     g alice -i "$(unlock alice)" -- recipient add "$key" --device "$p-laptop"
     expect_exit 0
 done

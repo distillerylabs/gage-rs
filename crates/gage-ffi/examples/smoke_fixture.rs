@@ -50,6 +50,7 @@ fn setup(root: &Path, remote: &str) {
             vault_type: VaultType::Git,
             method: UnlockMethod::Passphrase,
             device: "smoke-device".into(),
+            key_kind: gage::storage::vaultconfig::CREATE_KEY_KIND,
             recipients: Vec::new(),
             recovery_key: None,
             remote: Some(remote.into()),

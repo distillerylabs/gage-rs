@@ -65,9 +65,11 @@ pub const MAX_ENROLLMENT_TTL: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 pub const MAX_ENROLLMENT_ATTEMPTS: usize = 32;
 
 /// How large a file in `pending/` gage will read, and how large a payload
-/// it will hold after decrypting one: about fifty times the largest request
-/// gage writes. Applied to both because age's plaintext isn't bounded by
-/// its ciphertext.
+/// it will hold after decrypting one. The largest request gage writes is a
+/// v4 one with the longest device name, about 2.4 KB (its post-quantum key
+/// alone is 1,959 characters), so this is over six times that, and a test
+/// keeps that request under half of it. Applied to both because age's
+/// plaintext isn't bounded by its ciphertext.
 pub const MAX_PENDING_REQUEST_BYTES: usize = 16 * 1024;
 
 /// The vault-relative directory sealed requests live in. Created lazily by
@@ -342,6 +344,7 @@ impl HasKind for EnrollmentError {
             // access: then what it refused says what fixes it (ADR-0079).
             Push(e) => Remedy::unless_access(e.remedy(), Some(Remedy::EnrollAgain)),
             ReservedDeviceLabel(e) => e.remedy(),
+            InvalidPubkey(e) => e.remedy(),
             Recipient(e) => e.remedy(),
             RemoteUnreachable(e) | Sync(e) => e.remedy(),
             Identity(e) => e.remedy(),
@@ -660,7 +663,7 @@ mod approve_atomic_tests;
 #[cfg(test)]
 mod approve_fetch_tests;
 #[cfg(test)]
-mod approve_tests;
+pub(crate) mod approve_tests;
 #[cfg(test)]
 mod code_tests;
 #[cfg(test)]
@@ -670,7 +673,7 @@ mod enroll_tests;
 #[cfg(test)]
 mod expiry_tests;
 #[cfg(test)]
-mod fixtures_tests;
+pub(crate) mod fixtures_tests;
 #[cfg(test)]
 mod inert_tests;
 #[cfg(test)]

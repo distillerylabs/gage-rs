@@ -42,17 +42,21 @@ to end.
 
 ## Decisions to make first
 
-1. **How the bindings show the format.** Proposed: a `format_version: i64`
-   field on the vault info record. No `KeyKind` enum crosses FFI, because
-   the app only needs to say "classic" or "post-quantum" and can map the
-   number to that.
-2. **Whether the bindings get import.** Proposed: no. Migration is a CLI
-   job. An app that opens a v3 vault keeps working, since the library reads
-   and writes v3.
+Resolved 2026-12-08, as proposed.
+
+1. **How the bindings show the format.** A `format_version: i64` field on
+   the vault info record. No `KeyKind` enum crosses FFI, because the app
+   only needs to say "classic" or "post-quantum" and can map the number to
+   that. The bindings had no vault info record, so this adds one:
+   `VaultInfo`, returned by `Vault::info()`, holding only
+   `format_version` for now.
+2. **Whether the bindings get import.** No. Migration is a CLI job. An app
+   that opens a v3 vault keeps working, since the library reads and writes
+   v3.
 
 ## Tasks (tests first)
 
-- [ ] **Bindings.**
+- [x] **Bindings.**
   - Tests in `gage-ffi/src/tests.rs`:
     - `init_vault` returns a recovery key starting `AGE-SECRET-KEY-PQ-1`
       and a device pubkey starting `age1pq1`
@@ -61,7 +65,7 @@ to end.
       through the bindings
   - Then: add the field, fix the doc comments, and update the existing
     prefix asserts.
-- [ ] **User docs.** Update the `doc/cli/` pages listed above:
+- [x] **User docs.** Update the `doc/cli/` pages listed above:
   - The example keys become post-quantum. Shorten them with `…`, since a
     real one is about 1,960 characters.
   - Add a "Moving a vault to post-quantum keys" section to `vaults.md`.
@@ -69,23 +73,23 @@ to end.
     devices, then `vault remove` for the old vault. It also covers what
     stays exposed and why to rotate secrets.
   - `vault info`'s format line.
-- [ ] **Security model.** Add an entry to `security-model.md`:
+- [x] **Security model.** Add an entry to `security-model.md`:
   - New vaults use post-quantum keys.
   - v3 vaults are classic, and stay exposed to harvest-now-decrypt-later
     until imported.
   - Import doesn't protect ciphertext already pushed.
   - Bigger stanzas make re-encryption slower.
-- [ ] **Design doc.** In the recovery-key section, the key is post-quantum
+- [x] **Design doc.** In the recovery-key section, the key is post-quantum
   and about 77 characters, so the QR code and re-type are unchanged. In
   "per-device methods", say that a v4 vault can't hold classic or plugin
   keys, and why (age's `postquantum` label).
-- [ ] **CHANGELOG.** Under Unreleased:
+- [x] **CHANGELOG.** Under Unreleased:
   - format v4
   - post-quantum by default
   - `vault import`
   - v3 still fully supported
   - advice for older builds (they refuse v4 with "upgrade gage")
-- [ ] **QA.** Add a scenario to `scripts/qa`: Alice runs a v3 vault built
+- [x] **QA.** Add a scenario to `scripts/qa`: Alice runs a v3 vault built
   from the fixture, runs `init` for a v4 vault, runs `vault import`, Bob
   enrolls in the v4 vault and reads an entry, and Alice runs `vault remove`
   on v3. Add a refusal scenario: `recipient add` with a classic key on v4.

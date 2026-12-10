@@ -11,7 +11,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
+use crate::crypto::KeyKind;
 use crate::crypto::identity::Identity;
 use crate::crypto::vaultkey::VaultKey;
 use crate::entry::{Entry, NewEntry};
@@ -21,7 +23,7 @@ use crate::storage::vaultconfig;
 use crate::storage::xdgpaths::Dirs;
 use crate::sync::gitrepo;
 use crate::sync::remotesync::tests::{Holder, SyncVault};
-use crate::testsupport::fast_scrypt;
+use crate::testsupport::{TestKey, fast_scrypt, keypair};
 use crate::trust::recipient;
 use crate::trust::recipient::RecipientError;
 use crate::vault::reencrypt_tests::{crashed, crashing_after};
@@ -34,7 +36,9 @@ pub(crate) const DEVICE: &str = "laptop-1";
 pub(crate) struct Fixture {
     pub(crate) _root: tempfile::TempDir,
     pub(crate) vault: Vault,
-    pub(crate) key: age::x25519::Identity,
+    /// The device's private key line, of the vault's kind.
+    pub(crate) key: Zeroizing<String>,
+    pubkey: String,
 }
 
 pub(crate) fn dirs_in(root: &Path) -> Dirs {
@@ -46,10 +50,17 @@ pub(crate) fn dirs_in(root: &Path) -> Dirs {
 }
 
 impl Fixture {
+    /// A vault of the kind new vaults are created with.
     pub(crate) fn new() -> Fixture {
+        Fixture::of_kind(vaultconfig::CREATE_KEY_KIND)
+    }
+
+    /// A vault holding keys of `kind`: a v3 vault for classic keys, v4 for
+    /// post-quantum ones.
+    pub(crate) fn of_kind(kind: KeyKind) -> Fixture {
         fast_scrypt();
         let root = tempfile::tempdir().unwrap();
-        let key = crate::crypto::x25519::generate();
+        let (key, pubkey) = keypair(kind);
         let vault = Vault::create(
             &dirs_in(root.path()),
             &CreateSpec {
@@ -59,7 +70,7 @@ impl Fixture {
                 vault_type: crate::storage::vaultconfig::VaultType::Git,
                 method: "passphrase".into(),
                 device: DEVICE.into(),
-                recipients: vec![key.to_public().to_string()],
+                recipients: vec![pubkey.clone()],
                 extra_recipients: Vec::new(),
                 remote: None,
             },
@@ -69,15 +80,26 @@ impl Fixture {
             _root: root,
             vault,
             key,
+            pubkey,
         }
     }
 
+    /// The kind of key this vault holds.
+    pub(crate) fn kind(&self) -> KeyKind {
+        KeyKind::of_recipient(&self.pubkey).unwrap()
+    }
+
+    /// A fresh public key of this vault's kind: a second device.
+    pub(crate) fn other_key(&self) -> String {
+        keypair(self.kind()).1
+    }
+
     pub(crate) fn identity(&self) -> Identity {
-        Identity::for_tests(&self.key)
+        Identity::from_line_for_tests(&self.key)
     }
 
     pub(crate) fn pubkey(&self) -> String {
-        self.key.to_public().to_string()
+        self.pubkey.clone()
     }
 
     /// Inserts `n` entries titled `entry-a`, `entry-b`, … and returns their
@@ -181,9 +203,10 @@ pub(crate) fn commit_paths(dir: &Path, hash: &str) -> Vec<String> {
     paths
 }
 
-/// A fresh real key: what another device's `identity add` prints.
-pub(crate) fn new_key() -> age::x25519::Identity {
-    crate::crypto::x25519::generate()
+/// A fresh real key of the kind new vaults hold: what another device's
+/// `identity add` prints.
+pub(crate) fn new_key() -> TestKey {
+    TestKey::generate(vaultconfig::CREATE_KEY_KIND)
 }
 
 // --- shared setup for the full-access refusal -------------------------------------
@@ -354,7 +377,7 @@ fn full_access_preflight_runs_before_the_vault_lock() {
         .vault
         .add_recipient(
             "phone-1",
-            &new_key().to_public().to_string(),
+            new_key().to_public(),
             &f.identity(),
             &FakePrompter::new(),
         )
@@ -385,12 +408,7 @@ fn add_is_still_refused_on_a_dirty_tree_when_access_is_genuinely_partial() {
     let p = FakePrompter::new();
     let err = f
         .vault
-        .add_recipient(
-            "phone-1",
-            &new_key().to_public().to_string(),
-            &f.identity(),
-            &p,
-        )
+        .add_recipient("phone-1", new_key().to_public(), &f.identity(), &p)
         .unwrap_err();
 
     assert!(
@@ -459,7 +477,7 @@ fn recipient_add_rejects_a_duplicate_key() {
         .vault
         .add_recipient(
             DEVICE,
-            &new_key().to_public().to_string(),
+            new_key().to_public(),
             &f.identity(),
             &FakePrompter::new(),
         )
@@ -520,7 +538,7 @@ fn recipient_add_has_no_partial_form() {
     f.vault
         .add_recipient(
             "phone-1",
-            &phone.to_public().to_string(),
+            phone.to_public(),
             &f.identity(),
             &FakePrompter::new(),
         )
@@ -585,12 +603,12 @@ fn recipient_add_makes_history_readable() {
 
 /// The fixture with a second recipient, so removing either isn't the
 /// last-recipient refusal.
-fn with_phone(f: &Fixture) -> age::x25519::Identity {
+fn with_phone(f: &Fixture) -> TestKey {
     let phone = new_key();
     f.vault
         .add_recipient(
             "phone-1",
-            &phone.to_public().to_string(),
+            phone.to_public(),
             &f.identity(),
             &FakePrompter::new(),
         )
@@ -975,5 +993,102 @@ fn a_crash_during_rotation_leaves_head_intact_and_the_reset_restores_it() {
     assert!(f.is_clean());
     for id in ids {
         f.read(id, &f.identity()).unwrap();
+    }
+}
+
+// --- the vault's key kind (ADR-0087) ------------------------------------------
+
+/// The other kind from `kind`.
+pub(crate) fn other_kind(kind: KeyKind) -> KeyKind {
+    match kind {
+        KeyKind::Classic => KeyKind::PostQuantum,
+        KeyKind::PostQuantum => KeyKind::Classic,
+    }
+}
+
+/// Whether `err` is a well-formed key of `found` refused where the vault
+/// wanted `expected`.
+fn is_wrong_kind(err: &RecipientError, expected: KeyKind, found: KeyKind) -> bool {
+    matches!(
+        err,
+        RecipientError::InvalidRecipient(crate::crypto::agekey::Error {
+            reason: crate::crypto::agekey::Reason::WrongKind { expected: e, found: f },
+            ..
+        }) if *e == expected && *f == found
+    )
+}
+
+// A v4 vault refuses a classic key and a v3 vault a post-quantum one, each
+// before anything is written; each takes a key of its own kind.
+#[test]
+fn recipient_add_takes_only_the_vaults_kind() {
+    for kind in [KeyKind::Classic, KeyKind::PostQuantum] {
+        let f = Fixture::of_kind(kind);
+        f.seed(2);
+        let (commits, head) = (f.commits(), f.head());
+
+        let wrong = keypair(other_kind(kind)).1;
+        let err = f
+            .vault
+            .add_recipient("phone-1", &wrong, &f.identity(), &FakePrompter::new())
+            .unwrap_err();
+        assert!(
+            is_wrong_kind(&err, kind, other_kind(kind)),
+            "{kind}: {err:?}"
+        );
+        assert_eq!(err.kind(), ErrorKind::Usage);
+        assert_eq!((f.commits(), f.head()), (commits, head), "{kind}");
+        assert_eq!(f.config_keys(), [f.pubkey()]);
+
+        let right = f.other_key();
+        f.vault
+            .add_recipient("phone-1", &right, &f.identity(), &FakePrompter::new())
+            .unwrap();
+        assert_eq!(f.config_keys(), [f.pubkey(), right], "{kind}");
+    }
+}
+
+// The batch form, as enrollment's approval and recovery reach it, checks
+// every member against the config it reloads under the lock.
+#[test]
+fn recipient_batch_add_takes_only_the_vaults_kind() {
+    for kind in [KeyKind::Classic, KeyKind::PostQuantum] {
+        let f = Fixture::of_kind(kind);
+        f.seed(1);
+        let head = f.head();
+        let add = |members: &[(&str, String)]| {
+            let adds: Vec<vaultconfig::Recipient> = members
+                .iter()
+                .map(|(device, pubkey)| vaultconfig::Recipient {
+                    device: (*device).into(),
+                    pubkey: pubkey.clone(),
+                })
+                .collect();
+            let p = FakePrompter::new();
+            f.vault
+                .with_vault_write(crate::entry::WRITE_LOCK_TIMEOUT, &p, || {
+                    f.vault.add_recipient_locked(
+                        &adds,
+                        &recipient::RecipientWrite::message("gage: test batch (reencrypt)"),
+                        &f.identity(),
+                        &p,
+                    )
+                })
+        };
+
+        // The wrong key second: the first member is fine, and still nothing lands.
+        let err = add(&[
+            ("phone-1", f.other_key()),
+            ("phone-2", keypair(other_kind(kind)).1),
+        ])
+        .unwrap_err();
+        assert!(
+            is_wrong_kind(&err, kind, other_kind(kind)),
+            "{kind}: {err:?}"
+        );
+        assert_eq!(f.head(), head);
+
+        add(&[("phone-1", f.other_key()), ("phone-2", f.other_key())]).unwrap();
+        assert_eq!(f.config_keys().len(), 3, "{kind}");
     }
 }

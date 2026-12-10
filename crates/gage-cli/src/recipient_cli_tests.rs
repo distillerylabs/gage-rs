@@ -15,7 +15,7 @@ use crate::registry::{GROUP_IDENTITY, GROUP_RECIPIENT, registry};
 const ADD_SHORT: &str = "Authorize a public key and re-encrypt the vault to include it";
 
 fn new_key() -> String {
-    gage::crypto::x25519::generate().to_public().to_string()
+    gage::testsupport::keypair(gage::storage::vaultconfig::CREATE_KEY_KIND).1
 }
 
 impl Env {
@@ -320,4 +320,108 @@ fn recipient_remove_of_this_device_asks_and_a_no_writes_nothing() {
     assert!(r.stderr.contains("nothing was written"), "{}", r.stderr);
     assert_eq!(p.confirm_prompts().len(), 1);
     assert_eq!(t.a.head(), head);
+}
+
+// A key of the other kind on a v4 vault: refused as a usage error, with the
+// plan's remedy line, the key shortened, and nothing written (ADR-0087).
+#[test]
+fn recipient_add_of_a_classic_key_to_a_v4_vault_names_both_kinds() {
+    let env = Env::new();
+    let path = env.init("personal", &[]);
+    let before = gitrepo::commit_count(&path).unwrap();
+    let classic = gage::testsupport::keypair(gage::KeyKind::Classic).1;
+
+    let r = env.run_with(
+        &["recipient", "add", &classic, "--device", "phone-1"],
+        &FakePrompter::new().with_passphrase(PASSPHRASE),
+    );
+
+    assert_eq!(r.code, ExitCode::Usage, "{}", r.stderr);
+    assert!(
+        r.stderr
+            .contains("gage: this vault uses post-quantum keys (format 4); that key is classic"),
+        "{}",
+        r.stderr
+    );
+    assert_eq!(gitrepo::commit_count(&path).unwrap(), before);
+
+    let pq = gage::testsupport::keypair(gage::KeyKind::PostQuantum).1;
+    let r = env.run_with(
+        &[
+            "init",
+            "other",
+            "--no-recovery-key",
+            "--recipient",
+            &pq[..pq.len() - 1],
+        ],
+        &FakePrompter::new(),
+    );
+    assert_eq!(r.code, ExitCode::Usage, "{}", r.stderr);
+    assert!(
+        r.stderr.len() < 400,
+        "a long key floods the message: {}",
+        r.stderr
+    );
+}
+
+// A secret key pasted where a public key belongs, of either kind: refused
+// as a usage error that says it is a secret key, with nothing written, and
+// stderr never carries the key (#275). Both commands that take one.
+#[test]
+fn a_secret_key_as_a_recipient_is_refused_and_never_echoed() {
+    let env = Env::new();
+    let path = env.init("personal", &[]);
+    let before = gitrepo::commit_count(&path).unwrap();
+
+    for kind in [gage::KeyKind::Classic, gage::KeyKind::PostQuantum] {
+        let (secret, _) = gage::testsupport::keypair(kind);
+        let secret: &str = &secret;
+        let data = &secret[secret.rfind('1').unwrap() + 1..];
+        let leaked = |out: &str| {
+            let out = out.to_uppercase();
+            data.as_bytes()
+                .windows(12)
+                .any(|w| out.contains(std::str::from_utf8(w).unwrap()))
+        };
+
+        let add = env.run_with(
+            &["recipient", "add", secret, "--device", "phone-1"],
+            &FakePrompter::new().with_passphrase(PASSPHRASE),
+        );
+        let init = env.run_with(
+            &[
+                "init",
+                "other",
+                "--no-recovery-key",
+                "--device",
+                "laptop-2",
+                "--recipient",
+                secret,
+            ],
+            &FakePrompter::new(),
+        );
+
+        for (what, r) in [("recipient add", add), ("init --recipient", init)] {
+            assert_eq!(r.code, ExitCode::Usage, "{what} ({kind}): {}", r.stderr);
+            assert!(
+                r.stderr.contains("secret key"),
+                "{what} ({kind}): {}",
+                r.stderr
+            );
+            assert!(
+                !r.stderr.contains("classic") && !r.stderr.contains("post-quantum"),
+                "{what} ({kind}) is not a wrong-kind refusal: {}",
+                r.stderr
+            );
+            assert!(
+                !leaked(&r.stderr) && !leaked(&r.stdout),
+                "{what} ({kind}) echoed the secret key"
+            );
+        }
+    }
+    assert_eq!(gitrepo::commit_count(&path).unwrap(), before);
+    assert!(
+        !env.global().vaults.contains_key("other"),
+        "nothing registered"
+    );
 }

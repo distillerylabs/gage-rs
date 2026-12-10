@@ -100,6 +100,7 @@ impl Device {
                 &id,
                 name,
                 DEVICE,
+                crate::storage::vaultconfig::CREATE_KEY_KIND,
                 &FakePrompter::new().with_passphrase(PASSPHRASE),
             )
             .unwrap();

@@ -295,6 +295,7 @@ impl HasKind for RecipientError {
     fn remedy(&self) -> Option<Remedy> {
         use RecipientError::*;
         match self {
+            InvalidRecipient(e) => e.remedy(),
             Reencrypt { source, .. } => source.remedy(),
             ReencryptTo { source, .. } => source.remedy(),
             Trust(e) => e.remedy(),
@@ -373,7 +374,12 @@ impl Vault {
             return Err(RecipientError::InvalidDeviceName(device.to_string()));
         }
         check_device_label_free(device)?;
-        agekey::validate_recipient(pubkey)?;
+        // The downgrade guard, then the vault's kind, both before the
+        // pre-flight decrypts anything; the locked write checks both again
+        // against the files it reloads (ADR-0087).
+        self.check_format_version()
+            .map_err(TrustError::FormatVersionChanged)?;
+        agekey::validate_recipient_for(pubkey, self.key_kind()?)?;
 
         // The pre-flight, ahead of the lock and of every question. It
         // reads entries off disk, so it is only authoritative on a clean
@@ -532,7 +538,9 @@ impl Vault {
         prompter: &dyn Prompter,
     ) -> Result<(usize, String), RecipientError> {
         self.check_recipient_preconditions(prompter)?;
-        let current = self.recipients()?;
+        let file = vaultconfig::load(&self.config_path())?;
+        let kind = file.key_kind();
+        let current = file.recipients;
         // A device name in the list becomes a path component, and a config
         // carrying an invalid one is a vault nobody can open.
         for add in adds {
@@ -540,7 +548,10 @@ impl Vault {
                 return Err(RecipientError::InvalidDeviceName(add.device.clone()));
             }
             check_device_label_free(&add.device)?;
-            agekey::validate_recipient(&add.pubkey)?;
+            // The vault's kind, from the config just reloaded under the
+            // lock: this is what refuses a classic key on a v4 vault from
+            // every caller, enrollment and recovery included (ADR-0087).
+            agekey::validate_recipient_for(&add.pubkey, kind)?;
         }
         // The vault's list, then each member against those before it: a
         // batch whose two members claim one key or one name is refused for

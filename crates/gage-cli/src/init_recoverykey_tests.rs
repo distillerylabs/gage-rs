@@ -150,19 +150,21 @@ fn identity_files(env: &Env) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Every `AGE-SECRET-KEY-1...` in `text`, in order: how a test reads a key
-/// back off the screen. Every hygiene
-/// assertion then searches for the real key, not this pattern.
+/// Every `AGE-SECRET-KEY-1...` or `AGE-SECRET-KEY-PQ-1...` in `text`, in
+/// order: how a test reads a key of either kind off the screen.
 pub(crate) fn secret_keys(text: &str) -> Vec<String> {
-    const PREFIX: &str = "AGE-SECRET-KEY-1";
+    const PREFIX: &str = "AGE-SECRET-KEY-";
     let mut found = Vec::new();
     let mut rest = text;
     while let Some(at) = rest.find(PREFIX) {
         let tail = &rest[at + PREFIX.len()..];
         let len = tail
-            .find(|c: char| !(c.is_ascii_uppercase() || c.is_ascii_digit()))
+            .find(|c: char| !(c.is_ascii_uppercase() || c.is_ascii_digit() || c == '-'))
             .unwrap_or(tail.len());
-        found.push(format!("{PREFIX}{}", &tail[..len]));
+        let key = format!("{PREFIX}{}", &tail[..len]);
+        if key.starts_with("AGE-SECRET-KEY-1") || key.starts_with("AGE-SECRET-KEY-PQ-1") {
+            found.push(key);
+        }
         rest = &tail[len..];
     }
     found
@@ -590,13 +592,35 @@ fn init_shows_no_recovery_key_when_create_fails() {
 
 // --- generation, registration and delivery ----------------------------------
 
-/// The `age1...` recipient a shown secret belongs to.
+/// The recipient a shown secret of either kind belongs to.
 pub(crate) fn pubkey_of(secret: &str) -> String {
-    secret
-        .parse::<age::x25519::Identity>()
-        .unwrap()
-        .to_public()
-        .to_string()
+    if secret.starts_with("AGE-SECRET-KEY-PQ-1") {
+        secret
+            .parse::<age::pq::Identity>()
+            .unwrap()
+            .to_public()
+            .to_string()
+    } else {
+        #[allow(deprecated)]
+        secret
+            .parse::<age::x25519::Identity>()
+            .unwrap()
+            .to_public()
+            .to_string()
+    }
+}
+
+/// Decrypts `ciphertext` with a shown secret of either kind alone, as
+/// `age -d -i` would.
+pub(crate) fn decrypt_with(secret: &str, ciphertext: &[u8]) -> Result<Vec<u8>, age::DecryptError> {
+    if secret.starts_with("AGE-SECRET-KEY-PQ-1") {
+        age::decrypt(&secret.parse::<age::pq::Identity>().unwrap(), ciphertext)
+    } else {
+        age::decrypt(
+            &secret.parse::<age::x25519::Identity>().unwrap(),
+            ciphertext,
+        )
+    }
 }
 
 fn files_under(root: &Path, out: &mut Vec<PathBuf>) {
@@ -687,11 +711,10 @@ fn init_recovery_key_alone_decrypts_the_vault() {
     );
     assert_eq!(r.code, ExitCode::Success, "{}", r.stderr);
 
-    let identity: age::x25519::Identity = secret.parse().unwrap();
     let mut entries = Vec::new();
     files_under(&env.entry("personal").path.join("entries"), &mut entries);
     assert_eq!(entries.len(), 1, "{entries:?}");
-    let plaintext = age::decrypt(&identity, &std::fs::read(&entries[0]).unwrap()).unwrap();
+    let plaintext = decrypt_with(&secret, &std::fs::read(&entries[0]).unwrap()).unwrap();
     assert!(
         String::from_utf8(plaintext)
             .unwrap()

@@ -1,0 +1,19 @@
+Copy every entry of a classic-key vault into a new post-quantum one.
+
+Moves a format 3 vault (classic keys) to format 4 (post-quantum keys). Create
+the new vault with `gage init` first, then import into it while it is still
+empty. Every entry keeps its title, description, value, fields and dates; its
+history does not carry over. The import is one commit: if anything fails, the
+new vault is left as it was.
+
+The old vault is not changed. Once you have checked the new one, forget the
+old one with `gage vault remove`. Anything already pushed under classic keys
+stays as exposed as it was, so rotate the secrets that matter.
+
+Usage:
+  gage vault import [OPTIONS] --from <string>
+
+Options:
+      --from <string>  classic-key (format 3) vault to copy from (required)
+      --to <string>    empty post-quantum (format 4) vault to copy into (default: the current vault)
+  -h, --help           Print help

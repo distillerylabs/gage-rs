@@ -97,7 +97,7 @@ pub(crate) fn still_pending(env: &Env) -> bool {
 }
 
 fn stray_key() -> String {
-    gage::crypto::x25519::generate().to_public().to_string()
+    gage::testsupport::keypair(gage::storage::vaultconfig::CREATE_KEY_KIND).1
 }
 
 /// Files and commits a request whose sealed fields are exactly these,

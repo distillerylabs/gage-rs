@@ -244,6 +244,40 @@ mod tests {
     /// this module actually protects.
     const KEY_SIZED: usize = 74;
 
+    /// A post-quantum secret key's line (`AGE-SECRET-KEY-PQ-1…`, a 32-byte
+    /// seed): the other shape an `Identity` holds.
+    const PQ_KEY_SIZED: usize = 77;
+
+    // Both sizes are what real keys produce, so the cases below test the
+    // buffers an Identity actually holds.
+    #[test]
+    fn the_key_sizes_are_real_keys() {
+        use age::secrecy::ExposeSecret;
+        let classic = crate::crypto::x25519::generate().to_string();
+        let pq = crate::crypto::pq::generate().to_string();
+        assert_eq!(classic.expose_secret().len(), KEY_SIZED);
+        assert_eq!(pq.expose_secret().len(), PQ_KEY_SIZED);
+    }
+
+    #[test]
+    fn a_post_quantum_sized_line_locks_alone_on_its_page() {
+        let page = page_size();
+        let mut buf = LockedBuf::zeroed(PQ_KEY_SIZED);
+        for (i, b) in buf.as_mut_slice().iter_mut().enumerate() {
+            *b = i as u8;
+        }
+        let want = buf.as_slice().to_vec();
+        assert_eq!(buf.as_slice().as_ptr() as usize % page, 0);
+        assert_eq!(buf.layout.size(), page);
+
+        if refused_for_resources(lock(buf.as_slice()), "lock") {
+            return;
+        }
+        assert_eq!(buf.as_slice(), want, "lock altered the buffer");
+        unlock(buf.as_slice()).expect("unlock after a successful lock");
+        assert_eq!(buf.as_slice(), want, "unlock altered the buffer");
+    }
+
     /// Skips (by returning true) only when the platform refused for a
     /// resource reason; any other error fails, so "we called mlock wrong"
     /// can't hide behind the skip "this CI runner won't allow locking"

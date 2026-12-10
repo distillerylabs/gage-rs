@@ -95,6 +95,7 @@ pub fn flags(command: Command) -> Vec<Arg> {
         RecoveryEnroll => recovery::enroll_flags(),
         RecoveryRotate => recovery::rotate_flags(),
         RecoveryVerify => use_only(),
+        VaultImport => vault::import_flags(),
         VaultList | VaultInfo | VaultRemove | VaultSetDefault | GitSetRemote => Vec::new(),
     }
 }
@@ -126,6 +127,7 @@ pub fn long_about(command: Command) -> Option<&'static str> {
         RecoveryEnroll => Some(recovery::ENROLL_LONG_ABOUT),
         RecoveryRotate => Some(recovery::ROTATE_LONG_ABOUT),
         RecoveryVerify => Some(recovery::VERIFY_LONG_ABOUT),
+        VaultImport => Some(vault::IMPORT_LONG_ABOUT),
         Push | Insert | Show | Cat | Edit | Rename | Generate | Rm | Mv | Cp | Search | Reindex
         | VaultList | VaultInfo | VaultRemove | VaultSetDefault | GitSetRemote | AuthStatus
         | AuthLogout | IdentityList | RecipientList => None,
@@ -190,6 +192,7 @@ pub fn run(
         VaultInfo => vault::info(matches, io),
         VaultRemove => vault::remove(matches, io, keys.prompter()),
         VaultSetDefault => vault::set_default(matches, io),
+        VaultImport => vault::import(matches, io, keys.prompter()),
         GitSetRemote => git::set_remote(matches, io),
         AuthLogin => auth::login(matches, io, keys),
         AuthStatus => auth::status(matches, io),

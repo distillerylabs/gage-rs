@@ -4,13 +4,17 @@
 
 use std::sync::Once;
 
+use age::secrecy::ExposeSecret;
 use jiff::Timestamp;
+use zeroize::Zeroizing;
 
+use crate::crypto::KeyKind;
 use crate::crypto::crypt;
 use crate::vault::Vault;
 
 pub mod format_v2;
 pub mod format_v3;
+pub mod format_v4;
 
 /// What tests wrap and unlock identities at instead of the shipped,
 /// deliberately expensive factor. Still a real scrypt pass, so every test
@@ -57,9 +61,82 @@ pub fn file_unchecked_request(
     )
 }
 
+/// A fresh keypair of `kind`: its private key line and its recipient. For
+/// tests that need a key of a given kind without a vault to unlock.
+pub fn keypair(kind: KeyKind) -> (Zeroizing<String>, String) {
+    match kind {
+        KeyKind::Classic => {
+            let key = crate::crypto::x25519::generate();
+            (
+                Zeroizing::new(key.to_string().expose_secret().to_string()),
+                key.to_public().to_string(),
+            )
+        }
+        KeyKind::PostQuantum => {
+            let key = crate::crypto::pq::generate();
+            (
+                Zeroizing::new(key.to_string().expose_secret().to_string()),
+                key.to_public().to_string(),
+            )
+        }
+    }
+}
+
+/// A keypair of either kind that a test holds on to: what another
+/// device's `identity add` prints, and the key that proves it can read.
+/// Spelled like age's own key types (`to_public`) so a test reads the same
+/// whichever kind it holds.
+#[derive(Clone, PartialEq, Eq)]
+pub struct TestKey {
+    line: Zeroizing<String>,
+    public: String,
+}
+
+impl TestKey {
+    /// A fresh key of `kind`.
+    pub fn generate(kind: KeyKind) -> TestKey {
+        let (line, public) = keypair(kind);
+        TestKey { line, public }
+    }
+
+    /// Its recipient.
+    pub fn to_public(&self) -> &str {
+        &self.public
+    }
+
+    /// Its private key line.
+    pub fn secret_line(&self) -> &str {
+        &self.line
+    }
+
+    pub fn kind(&self) -> KeyKind {
+        KeyKind::of_recipient(&self.public).expect("a generated recipient has a kind")
+    }
+}
+
+impl std::fmt::Debug for TestKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TestKey")
+            .field("public", &self.public)
+            .finish_non_exhaustive()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keypair_returns_a_matching_line_and_recipient_of_each_kind() {
+        for kind in [KeyKind::Classic, KeyKind::PostQuantum] {
+            let (secret, recipient) = keypair(kind);
+            assert_eq!(KeyKind::of_secret_line(secret.as_bytes()), Some(kind));
+            crate::crypto::agekey::validate_recipient_for(&recipient, kind).unwrap();
+            let line = crate::crypto::identity::KeyLine::parse(secret.as_bytes()).unwrap();
+            assert_eq!(line.recipient(), recipient, "{kind}");
+        }
+        assert_ne!(keypair(KeyKind::PostQuantum), keypair(KeyKind::PostQuantum));
+    }
 
     // The hook lowers the live factor,
     // and calling it again changes nothing.

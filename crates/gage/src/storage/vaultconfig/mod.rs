@@ -24,23 +24,58 @@ use serde::{Deserialize, Serialize};
 pub use id::{InvalidVaultId, VaultId, valid_id};
 pub use kind::{UnknownVaultType, UnlockMethod, VaultType};
 
-use crate::crypto::agekey;
+use crate::crypto::{KeyKind, agekey};
 use crate::devicename;
 use crate::error::{ErrorKind, HasKind};
 use crate::storage::atomicfile;
 use crate::storage::serde_opt::empty_as_none;
 
-/// The only `format_version` this build understands. Bumped when the
-/// file's shape changes in a way an older reader can't safely ignore.
+/// The `format_version`s this build reads and writes, oldest first. Each
+/// is bumped when the file's shape changes in a way an older reader can't
+/// safely ignore.
 ///
 /// 2 added `[vault].id` (ADR-0006). A v1 vault has no id at all, so there is
 /// nothing to key its identities directory, trust cache or lock by, which
-/// is why the refusal in `read` is not a formality it could parse past.
+/// is why the refusal in `load` is not a formality it could parse past.
 ///
 /// 3 authenticated entries (ADR-0065): `.gage/vault-key.age` and every
 /// entry's `auth` line. A v2 vault has neither, and no unauthenticated read
 /// path is kept, so it is refused like v1.
-pub const CURRENT_FORMAT_VERSION: i64 = 3;
+///
+/// 4 holds post-quantum keys where 3 holds classic ones, and is otherwise
+/// 3 (ADR-0087). Both are read and written: a vault never moves between
+/// them in place.
+pub const SUPPORTED_FORMAT_VERSIONS: [i64; 2] = [3, 4];
+
+/// The kind of key a new vault is created with.
+pub const CREATE_KEY_KIND: KeyKind = KeyKind::PostQuantum;
+
+/// The `format_version` a new vault is created at: the one
+/// [`CREATE_KEY_KIND`] belongs to.
+pub const CREATE_FORMAT_VERSION: i64 = format_version_for(CREATE_KEY_KIND);
+
+/// The kind of key a vault at `version` holds, or `None` for a version
+/// this build doesn't understand. The one place the two are paired: 3 is
+/// classic, 4 is post-quantum (ADR-0087).
+pub const fn key_kind_for(version: i64) -> Option<KeyKind> {
+    match version {
+        3 => Some(KeyKind::Classic),
+        4 => Some(KeyKind::PostQuantum),
+        _ => None,
+    }
+}
+
+/// The `format_version` of a vault holding keys of `kind`: the inverse of
+/// [`key_kind_for`].
+pub const fn format_version_for(kind: KeyKind) -> i64 {
+    match kind {
+        KeyKind::Classic => 3,
+        KeyKind::PostQuantum => 4,
+    }
+}
+
+const OLDEST_FORMAT_VERSION: i64 = SUPPORTED_FORMAT_VERSIONS[0];
+const NEWEST_FORMAT_VERSION: i64 = SUPPORTED_FORMAT_VERSIONS[SUPPORTED_FORMAT_VERSIONS.len() - 1];
 
 /// The `[vault]` table.
 ///
@@ -99,6 +134,29 @@ pub struct File {
     pub method: Method,
     #[serde(default)]
     pub recipients: Vec<Recipient>,
+}
+
+impl File {
+    /// The kind of key this vault holds, from its `format_version`
+    /// (ADR-0087). Derived, never stored: every write reloads the config
+    /// under the vault lock and asks again.
+    ///
+    /// Only [`load`] produces a `File` from disk, and it refuses any version
+    /// [`key_kind_for`] doesn't know; one built in memory at another
+    /// version is read as post-quantum, the stricter kind for new keys.
+    pub fn key_kind(&self) -> KeyKind {
+        key_kind_for(self.vault.format_version).unwrap_or(KeyKind::PostQuantum)
+    }
+}
+
+/// The `format_version` a config's text claims, read as [`load`] reads it
+/// first (absent is 0), without validating anything else; `None` if the
+/// text isn't TOML. For comparing two copies of a config whose other
+/// contents may not load (the trust cache's downgrade guard, ADR-0087).
+pub(crate) fn format_version_of(text: &str) -> Option<i64> {
+    toml::from_str::<Preamble>(text)
+        .ok()
+        .map(|p| p.vault.format_version)
 }
 
 /// The two keys [`read`] checks before it parses the rest, as plain values:
@@ -160,7 +218,7 @@ pub enum Error {
     /// An unrecognized `format_version`: refused outright, never parsed
     /// best-effort ("format_version is enforced, not decorative").
     #[error(
-        "{path} has format_version {found}, this gage understands {CURRENT_FORMAT_VERSION} — {skew}"
+        "{path} has format_version {found}, this gage understands {OLDEST_FORMAT_VERSION}–{NEWEST_FORMAT_VERSION} — {skew}"
     )]
     UnsupportedFormatVersion {
         path: PathBuf,
@@ -173,9 +231,17 @@ pub enum Error {
     /// A recipient's device name fails the filesystem-safe allowlist.
     #[error("{path}: recipient device name {device:?} is invalid")]
     InvalidDeviceName { path: PathBuf, device: String },
-    /// A recipient's public key isn't an age recipient.
-    #[error("{path}: recipient key {pubkey:?} is not an age recipient")]
-    InvalidRecipient { path: PathBuf, pubkey: String },
+    /// A recipient's public key isn't an age recipient, or isn't of the
+    /// kind the vault's `format_version` holds (`reason` says which).
+    #[error(
+        "{path}: recipient key {:?} is not an age recipient: {reason}",
+        agekey::abbreviated(.pubkey)
+    )]
+    InvalidRecipient {
+        path: PathBuf,
+        pubkey: String,
+        reason: agekey::Reason,
+    },
     #[error("encoding {path}: {source}")]
     Encode {
         path: PathBuf,
@@ -219,8 +285,8 @@ pub fn load(path: &Path) -> Result<File, Error> {
         toml::from_str(&text).map_err(|source| Error::Parse { path: at(), source })?;
 
     let found = preamble.vault.format_version;
-    if found != CURRENT_FORMAT_VERSION {
-        let skew = if found > CURRENT_FORMAT_VERSION {
+    let Some(kind) = key_kind_for(found) else {
+        let skew = if found > NEWEST_FORMAT_VERSION {
             VersionSkew::Newer
         } else {
             VersionSkew::Older
@@ -230,7 +296,7 @@ pub fn load(path: &Path) -> Result<File, Error> {
             found,
             skew,
         });
-    }
+    };
     if let Err(InvalidVaultId(id)) = VaultId::try_from(preamble.vault.id) {
         return Err(Error::InvalidVaultId { path: at(), id });
     }
@@ -247,16 +313,18 @@ pub fn load(path: &Path) -> Result<File, Error> {
     }
     // With every key here valid, a line of `.age-recipients` that isn't one
     // can never be on both sides, so it is always a difference `recipient
-    // verify` reports and `--repair` clears (ADR-0069).
-    if let Some(bad) = file
-        .recipients
-        .iter()
-        .find(|r| agekey::validate_recipient(&r.pubkey).is_err())
-    {
-        return Err(Error::InvalidRecipient {
-            path: at(),
-            pubkey: bad.pubkey.clone(),
-        });
+    // verify` reports and `--repair` clears (ADR-0069). Of the vault's own
+    // kind too: this is the authoritative guard against a classic key
+    // reaching a post-quantum vault (or the reverse) however it got into
+    // the file, a merge included (ADR-0087).
+    for r in &file.recipients {
+        if let Err(e) = agekey::validate_recipient_for(&r.pubkey, kind) {
+            return Err(Error::InvalidRecipient {
+                path: at(),
+                pubkey: r.pubkey.clone(),
+                reason: e.reason,
+            });
+        }
     }
     Ok(file)
 }
@@ -286,7 +354,7 @@ mod tests {
                 name: "myvault".into(),
                 id: VaultId::try_from("9f3a1c2e-7b41-4d58-a0c6-2e5f81b3d497").unwrap(),
                 vault_type: crate::storage::vaultconfig::VaultType::Git,
-                format_version: CURRENT_FORMAT_VERSION,
+                format_version: 3,
                 created: "2026-08-29".into(),
             },
             method: Method {
@@ -306,6 +374,16 @@ mod tests {
                 },
             ],
         }
+    }
+
+    /// [`valid_file`] at format 4, with post-quantum keys.
+    fn valid_v4_file() -> File {
+        let mut file = valid_file();
+        file.vault.format_version = 4;
+        for r in &mut file.recipients {
+            r.pubkey = crate::testsupport::keypair(KeyKind::PostQuantum).1;
+        }
+        file
     }
 
     /// Writes `file` and reads it back.
@@ -471,11 +549,112 @@ mod tests {
         assert!(msg.contains("format_version 1"), "{msg}");
     }
 
-    // The "re-create the vault" story
-    // only works if the marker that triggers it actually moved.
+    // The "re-create the vault" story only works if the marker that
+    // triggers it actually moved, and v3 is kept, not dropped (ADR-0087).
     #[test]
-    fn current_format_version_is_three() {
-        assert_eq!(CURRENT_FORMAT_VERSION, 3);
+    fn supported_versions_are_three_and_four() {
+        assert_eq!(SUPPORTED_FORMAT_VERSIONS, [3, 4]);
+        for version in -1..=6 {
+            assert_eq!(
+                key_kind_for(version).is_some(),
+                SUPPORTED_FORMAT_VERSIONS.contains(&version),
+                "{version}"
+            );
+        }
+        assert_eq!(key_kind_for(3), Some(KeyKind::Classic));
+        assert_eq!(key_kind_for(4), Some(KeyKind::PostQuantum));
+        for kind in [KeyKind::Classic, KeyKind::PostQuantum] {
+            assert_eq!(key_kind_for(format_version_for(kind)), Some(kind));
+        }
+    }
+
+    #[test]
+    fn new_vaults_are_created_at_four() {
+        assert_eq!(CREATE_FORMAT_VERSION, 4);
+        assert_eq!(CREATE_KEY_KIND, KeyKind::PostQuantum);
+    }
+
+    // The kind follows the version and nothing else.
+    #[test]
+    fn a_v3_config_holds_classic_keys_and_a_v4_config_post_quantum_ones() {
+        let v3 = valid_file();
+        assert_eq!(write_then_read(&v3).unwrap().key_kind(), KeyKind::Classic);
+        let v4 = valid_v4_file();
+        assert_eq!(
+            write_then_read(&v4).unwrap().key_kind(),
+            KeyKind::PostQuantum
+        );
+    }
+
+    #[test]
+    fn versions_either_side_of_the_supported_range_are_refused_by_direction() {
+        for (version, want) in [(2, VersionSkew::Older), (5, VersionSkew::Newer)] {
+            let mut file = valid_file();
+            file.vault.format_version = version;
+            let err = write_then_read(&file).unwrap_err();
+            assert!(
+                matches!(
+                    err,
+                    Error::UnsupportedFormatVersion { found, skew, .. }
+                        if found == version && skew == want
+                ),
+                "{err:?}"
+            );
+            let msg = err.to_string();
+            assert!(msg.contains("this gage understands 3–4"), "{msg}");
+        }
+    }
+
+    // A config is the authoritative kind guard: a committed or merged key
+    // of the other kind fails closed as the file is read (ADR-0087).
+    #[test]
+    fn a_v4_config_holding_a_classic_key_is_refused() {
+        let mut file = valid_v4_file();
+        file.recipients[1].pubkey = RECIPIENT.into();
+        let err = write_then_read(&file).unwrap_err();
+        match &err {
+            Error::InvalidRecipient { pubkey, reason, .. } => {
+                assert_eq!(pubkey, RECIPIENT);
+                assert_eq!(
+                    *reason,
+                    agekey::Reason::WrongKind {
+                        expected: KeyKind::PostQuantum,
+                        found: KeyKind::Classic
+                    }
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(err.kind(), ErrorKind::Conflict);
+    }
+
+    #[test]
+    fn a_v3_config_holding_a_post_quantum_key_is_refused() {
+        let mut file = valid_file();
+        let (_, pq) = crate::testsupport::keypair(KeyKind::PostQuantum);
+        file.recipients[0].pubkey = pq;
+        let err = write_then_read(&file).unwrap_err();
+        assert!(
+            matches!(
+                &err,
+                Error::InvalidRecipient {
+                    reason: agekey::Reason::WrongKind {
+                        expected: KeyKind::Classic,
+                        found: KeyKind::PostQuantum
+                    },
+                    ..
+                }
+            ),
+            "{err:?}"
+        );
+    }
+
+    // `valid_file` holds a plugin key beside the X25519 one.
+    #[test]
+    fn a_v3_config_with_a_plugin_key_still_loads() {
+        let file = valid_file();
+        assert!(file.recipients[1].pubkey.starts_with("age1yubikey1"));
+        assert_eq!(write_then_read(&file).unwrap(), file);
     }
 
     // Rust adds a distinguishable variant.
