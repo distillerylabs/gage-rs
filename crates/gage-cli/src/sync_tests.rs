@@ -264,7 +264,7 @@ fn push_publishes_and_pull_catches_up() {
 /// Another device's legitimate `recipient add`, published.
 fn publish_recipient_add(remote: &BareRemote) {
     let other = Device::clone(remote.path());
-    let pubkey = gage::crypto::x25519::generate().to_public().to_string();
+    let pubkey = gage::testsupport::keypair(gage::storage::vaultconfig::CREATE_KEY_KIND).1;
     let keys = other.read(".age-recipients");
     other.write(".age-recipients", &format!("{keys}{pubkey}\n"));
     let config = other.path().join(".gage").join("config.toml");
@@ -951,7 +951,11 @@ fn clone_refuses_an_unrecognized_format_version() {
     let (_first, remote, env) = published_vault();
     let other = Device::clone(remote.path());
     let raw = other.read(".gage/config.toml");
-    let current = format!("format_version = {}", vaultconfig::CURRENT_FORMAT_VERSION);
+    let current = raw
+        .lines()
+        .find(|l| l.starts_with("format_version = "))
+        .unwrap()
+        .to_string();
     assert!(raw.contains(&current), "{raw}");
     other.write_commit_push(
         ".gage/config.toml",
@@ -1106,7 +1110,7 @@ fn clone_refuses_a_name_that_escapes_the_vaults_directory() {
 
 #[test]
 fn current_format_version_is_what_clone_checks() {
-    assert_ne!(vaultconfig::CURRENT_FORMAT_VERSION, 99);
+    assert!(!vaultconfig::SUPPORTED_FORMAT_VERSIONS.contains(&99));
 }
 
 // --- error prefixes ---------------------------------------------------------

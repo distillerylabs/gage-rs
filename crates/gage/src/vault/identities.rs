@@ -112,6 +112,7 @@ impl Vault {
             &self.id,
             &self.name,
             device,
+            file.key_kind(),
             prompter,
         )?)
     }

@@ -5,11 +5,13 @@ tests. It does not follow any other program's format.
 
 | Version | Spec | Golden fixture |
 |---|---|---|
-| 3 (current) | [v3.md](v3.md) | [`tests/fixtures/format-v3/`](../../tests/fixtures/format-v3/README.md) |
+| 4 (current, [ADR-0087](../decisions/0087-format-v4-post-quantum-recipients.md)) | [v4.md](v4.md) | [`tests/fixtures/format-v4/`](../../tests/fixtures/format-v4/README.md) |
+| 3 (read and written) | [v3.md](v3.md) | [`tests/fixtures/format-v3/`](../../tests/fixtures/format-v3/README.md) |
 | 2 (refused, [ADR-0065](../decisions/0065-entry-authentication.md)) | [v2.md](v2.md) | [`tests/fixtures/format-v2/`](../../tests/fixtures/format-v2/README.md) |
 
 The version is `[vault].format_version` in each vault's
 `.gage/config.toml`. A reader refuses any version it doesn't implement.
+This build implements 3 and 4, and creates 4.
 
 ## The rule
 
@@ -19,8 +21,8 @@ name or location, changing what a reader accepts or refuses, and changing
 a commit-message shape. A format change needs all four of these, in the
 same change:
 
-1. **A `format_version` bump** (`CURRENT_FORMAT_VERSION` in
-   `crates/gage/src/storage/vaultconfig/mod.rs`).
+1. **A `format_version` bump** (`SUPPORTED_FORMAT_VERSIONS` and
+   `CREATE_FORMAT_VERSION` in `crates/gage/src/storage/vaultconfig/mod.rs`).
 2. **A new spec, `v<N>.md`**, beside the old one. The old spec is not
    edited, except to link the new one.
 3. **A new fixture, `tests/fixtures/format-v<N>/`**, written once by a
@@ -35,13 +37,16 @@ scalar style. [v3.md](v3.md) lists them.
 
 Every committed fixture stays on disk, unedited, forever:
 
-- `format-v2/` and `format-v3/` are never regenerated or edited.
+- `format-v2/`, `format-v3/` and `format-v4/` are never regenerated or
+  edited.
   `format_v<N>_fixture_is_byte_stable` fails on any change to either.
 - After a bump, the old fixture's tests do one of three things: keep
   reading it as they are; are replaced by tests that migrate it and read
   the result; or, when the bump's ADR refuses the old format outright, are
   replaced by tests that prove every way in refuses it, with nothing
-  read. v2 takes the third path: format v3 authenticates entries and keeps
+  read. v3 takes the first path: this build still reads and writes it
+  ([ADR-0087](../decisions/0087-format-v4-post-quantum-recipients.md)).
+  v2 takes the third path: format v3 authenticates entries and keeps
   no unauthenticated read path
   ([ADR-0065](../decisions/0065-entry-authentication.md)).
 - The `format_v<N>_*` tests may not be edited to make a change pass. A
@@ -67,6 +72,9 @@ Every committed fixture stays on disk, unedited, forever:
   the library and by every command, that the v2 schemas v3 kept still
   re-serialize byte for byte, and that the v2 fixture is byte-stable. The
   generator that wrote it is in the history, at the commit that added it.
-- `gage::testsupport::format_v2` and `format_v3` hold each fixture's
+- `crates/gage/src/format_v4_tests.rs` and
+  `crates/gage-cli/src/format_v4_tests.rs` do the same for v4, and the
+  CLI file holds v4's `#[ignore]`d generator.
+- `gage::testsupport::format_v2`, `format_v3` and `format_v4` hold each fixture's
   expected contents and the helper that installs a copy of it into a
   temp directory.

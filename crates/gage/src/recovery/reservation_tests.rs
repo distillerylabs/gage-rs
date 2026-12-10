@@ -13,7 +13,7 @@ use crate::vault::IdentityAddError;
 use crate::vault::{CreateError, CreateSpec, LabelledRecipient, Vault};
 
 fn key() -> String {
-    crate::crypto::x25519::generate().to_public().to_string()
+    crate::testsupport::keypair(crate::storage::vaultconfig::CREATE_KEY_KIND).1
 }
 
 fn spec_for(root: &tempfile::TempDir, device: &str) -> CreateSpec {
@@ -42,7 +42,9 @@ fn the_recovery_label_is_reserved_for_the_recovery_key() {
     assert!(!spec.path.exists());
     // Also from the check `init` runs before it asks for a passphrase.
     assert_eq!(
-        spec.validate_without_device_key().unwrap_err().kind(),
+        spec.validate_without_device_key(crate::crypto::KeyKind::Classic)
+            .unwrap_err()
+            .kind(),
         ErrorKind::Usage
     );
 

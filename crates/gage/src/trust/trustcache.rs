@@ -168,6 +168,36 @@ pub(crate) struct TrustRecord {
     pub(crate) vault_key_hash: Option<String>,
 }
 
+/// The committed `format_version` differs from the one this device last
+/// confirmed. A vault never moves between versions in place (moving is a
+/// new vault and an import), so this is a rollback or a forgery, never a
+/// change to confirm: it is refused before any prompt, decrypt or encrypt,
+/// and no answer clears it (ADR-0087).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "the format of {vault:?} changed from version {known} to {found} since this device last confirmed it; \
+     a vault never changes format in place, so this is refused"
+)]
+pub struct FormatVersionChanged {
+    pub vault: String,
+    /// The version in this device's `known-config.toml`.
+    pub known: i64,
+    /// The version committed now.
+    pub found: i64,
+}
+
+impl HasKind for FormatVersionChanged {
+    fn kind(&self) -> ErrorKind {
+        ErrorKind::Conflict
+    }
+
+    fn remedy(&self) -> Option<Remedy> {
+        Some(Remedy::ReRegister {
+            name: self.vault.clone(),
+        })
+    }
+}
+
 /// Why the trust cache couldn't be consulted, or refused a write.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -230,6 +260,9 @@ pub enum TrustError {
     Verify(Box<VerifyError>),
     #[error(transparent)]
     Config(Box<vaultconfig::Error>),
+    /// See [`FormatVersionChanged`]: never offered as a confirmable change.
+    #[error(transparent)]
+    FormatVersionChanged(FormatVersionChanged),
 }
 
 impl From<VerifyError> for TrustError {
@@ -254,6 +287,7 @@ impl HasKind for TrustError {
             TrustError::Write(e) => e.kind(),
             TrustError::Verify(e) => e.kind(),
             TrustError::Config(e) => e.kind(),
+            TrustError::FormatVersionChanged(e) => e.kind(),
             TrustError::Read { .. }
             | TrustError::Parse { .. }
             | TrustError::Encode(_)
@@ -269,6 +303,7 @@ impl HasKind for TrustError {
             TrustError::Write(e) => e.remedy(),
             TrustError::Verify(e) => e.remedy(),
             TrustError::Config(e) => e.remedy(),
+            TrustError::FormatVersionChanged(e) => e.remedy(),
             _ => None,
         }
     }
@@ -425,6 +460,10 @@ impl Vault {
     pub(crate) fn check_recipient_trust(
         &self,
     ) -> Result<Option<RecipientChangeWarning>, TrustError> {
+        // Before anything else: a changed format is never a recipient
+        // change to show and confirm.
+        self.check_format_version()
+            .map_err(TrustError::FormatVersionChanged)?;
         let current = self.current_trust_state()?;
         let own = self.recorded_registration().pubkey;
         let Some(cache) = self.load_trust_cache()? else {
@@ -493,6 +532,35 @@ impl Vault {
             last_confirmed: cache.confirmed_at,
             vault_key_only: recipients_same && key_changed,
         }))
+    }
+
+    /// The downgrade guard: refuses a committed `format_version` that
+    /// differs from the one in this device's `known-config.toml`
+    /// (ADR-0087). Both are read raw, so the refusal is this one whatever
+    /// else in either file a full load would object to. With no record, or
+    /// a file that doesn't read, there is nothing to compare: the first use
+    /// is trusted on faith, and an unreadable file fails where it is used.
+    ///
+    /// Run by every blocking trust check, and by unlock and recovery before
+    /// they ask for anything, so nothing is decrypted or encrypted under a
+    /// changed version.
+    pub(crate) fn check_format_version(&self) -> Result<(), FormatVersionChanged> {
+        let Ok(Some(known)) = read_optional(&self.trust_cache_dir().join(KNOWN_CONFIG_FILE)) else {
+            return Ok(());
+        };
+        let Ok(current) = std::fs::read(self.config_path()) else {
+            return Ok(());
+        };
+        let version =
+            |bytes: &[u8]| vaultconfig::format_version_of(&String::from_utf8_lossy(bytes));
+        match (version(&known), version(&current)) {
+            (Some(known), Some(found)) if known != found => Err(FormatVersionChanged {
+                vault: self.name.clone(),
+                known,
+                found,
+            }),
+            _ => Ok(()),
+        }
     }
 
     /// Who the committed `config.toml` gained and lost since the cached

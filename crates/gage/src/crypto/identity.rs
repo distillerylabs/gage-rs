@@ -5,10 +5,10 @@
 //! so `Vault` stays stateless and identity-agnostic.
 //!
 //! Memory layout (ADR-0023): the key is held as its
-//! `AGE-SECRET-KEY-1…` line in a `LockedBuf`, a page-aligned allocation
-//! no other data shares, page-locked if the platform allows. The X25519
-//! key age decrypts with is parsed from that line per operation and
-//! dropped (age zeroizes it) straight after. `Drop` wipes the line, then
+//! `AGE-SECRET-KEY-1…` (classic) or `AGE-SECRET-KEY-PQ-1…` (post-quantum)
+//! line in a `LockedBuf`, a page-aligned allocation no other data shares,
+//! page-locked if the platform allows. The key age decrypts with is parsed
+//! from that line per operation and dropped straight after. `Drop` wipes the line, then
 //! releases the page lock if one was taken, then frees the pages: there is
 //! no separate close to forget, and nothing can use an `Identity` after it
 //! is dropped, which the compiler checks:
@@ -43,55 +43,71 @@
 //! # }
 //! ```
 //!
-//! Recorded gap: age's Bech32 decoding makes
+//! Recorded gaps: age's Bech32 decoding makes
 //! transient copies of the key while parsing it, which are neither locked
-//! nor (all) wiped. The line this type owns end to end is.
+//! nor (all) wiped. And the parsed key itself lives on the ordinary,
+//! unlocked heap for the length of one operation: X25519's `StaticSecret`,
+//! or, for a post-quantum key, the ML-KEM-768 and X25519 secrets age
+//! expands from the 32-byte seed. The line this type owns end to end is.
 
 use std::io;
 use std::sync::Arc;
 
 use zeroize::Zeroize;
 
+use crate::crypto::KeyKind;
 use crate::crypto::locker::Locker;
 use crate::crypto::memlock::LockedBuf;
-
-/// The Bech32 human-readable part of an age private key, and how a key
-/// line is found in a decrypted identity file.
-pub(crate) const SECRET_KEY_PREFIX: &str = "AGE-SECRET-KEY-1";
 
 /// An unlocked identity. It can't be constructed outside the library.
 pub struct Identity {
     device: String,
     recipient: String,
+    kind: KeyKind,
     secret: LockedBuf,
     locker: Arc<dyn Locker>,
     page_locked: bool,
 }
 
-/// A key line that is not an age X25519 private key.
+/// A key line that is not an age private key of either kind.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{0}")]
 pub(crate) struct InvalidKey(pub &'static str);
 
-/// One validated `AGE-SECRET-KEY-1…` line, copied into its own pages, and
-/// the public key it derives: what an identity file yields once opened.
+/// One validated private key line of either kind, copied into its own
+/// pages, and the public key it derives: what an identity file yields once
+/// opened.
 pub(crate) struct KeyLine {
     secret: LockedBuf,
     recipient: String,
+    kind: KeyKind,
 }
 
 impl KeyLine {
-    /// Copies `line` into a `LockedBuf` and checks it parses. The copy
-    /// comes first, so the caller can wipe the buffer `line` lives in
-    /// straight after, whatever the result.
+    /// Copies `line` into a `LockedBuf` and checks it parses as the kind
+    /// its prefix names. The copy comes first, so the caller can wipe the
+    /// buffer `line` lives in straight after, whatever the result.
     pub(crate) fn parse(line: &[u8]) -> Result<KeyLine, InvalidKey> {
         let secret = LockedBuf::copy_from(line);
-        let recipient = parse(&secret)?.to_public().to_string();
-        Ok(KeyLine { secret, recipient })
+        let kind = KeyKind::of_secret_line(secret.as_slice())
+            .ok_or(InvalidKey("not an age secret key"))?;
+        let recipient = match kind {
+            KeyKind::Classic => parse_classic(&secret)?.to_public().to_string(),
+            KeyKind::PostQuantum => parse_pq(&secret)?.to_public().to_string(),
+        };
+        Ok(KeyLine {
+            secret,
+            recipient,
+            kind,
+        })
     }
 
     pub(crate) fn recipient(&self) -> &str {
         &self.recipient
+    }
+
+    pub(crate) fn kind(&self) -> KeyKind {
+        self.kind
     }
 }
 
@@ -113,7 +129,11 @@ impl Identity {
     /// Takes ownership of a validated key line and tries once to page-lock
     /// it.
     pub(crate) fn from_key(device: &str, key: KeyLine, locker: Arc<dyn Locker>) -> Unlocked {
-        let KeyLine { secret, recipient } = key;
+        let KeyLine {
+            secret,
+            recipient,
+            kind,
+        } = key;
         let (page_lock, page_locked) = match locker.lock(secret.as_slice()) {
             Ok(()) => (PageLock::Locked, true),
             Err(e) => (PageLock::Failed(e), false),
@@ -121,6 +141,7 @@ impl Identity {
         let identity = Identity {
             device: device.to_string(),
             recipient,
+            kind,
             secret,
             locker,
             page_locked,
@@ -142,6 +163,12 @@ impl Identity {
         &self.recipient
     }
 
+    /// Which kind of key this is: the kind of every recipient of the vault
+    /// it unlocks.
+    pub fn kind(&self) -> KeyKind {
+        self.kind
+    }
+
     /// Whether the key material is actually pinned in memory. False is a
     /// supported state, not a failure: see `Vault::unlock`'s
     /// warn-and-proceed path.
@@ -149,21 +176,55 @@ impl Identity {
         self.page_locked
     }
 
-    /// The key age decrypts with, parsed afresh for one operation.
-    pub(crate) fn x25519(&self) -> age::x25519::Identity {
-        parse(&self.secret).expect("validated when the Identity was built")
+    /// The key age decrypts with, of whichever kind this is, parsed afresh
+    /// for one operation (ADR-0023): drop it as soon as that is done.
+    pub(crate) fn decryptor(&self) -> Box<dyn age::Identity> {
+        const VALIDATED: &str = "validated when the Identity was built";
+        match self.kind {
+            KeyKind::Classic => Box::new(parse_classic(&self.secret).expect(VALIDATED)),
+            KeyKind::PostQuantum => Box::new(parse_pq(&self.secret).expect(VALIDATED)),
+        }
     }
 
-    /// An identity over a bare key, unlocked and never page-locked, for
-    /// tests of the crypto wrapper that have no vault or file to unlock
-    /// from.
+    /// An identity over a bare key (classic, or a
+    /// [`TestKey`](crate::testsupport::TestKey) of either kind), unlocked
+    /// and never page-locked, for tests that have no vault or file to
+    /// unlock from.
     #[cfg(test)]
-    pub(crate) fn for_tests(key: &age::x25519::Identity) -> Identity {
+    pub(crate) fn for_tests(key: &impl KeyLineForTests) -> Identity {
+        Identity::from_line_for_tests(&key.test_secret_line())
+    }
+
+    /// A fresh identity of `kind`, built as [`Identity::for_tests`] builds
+    /// one.
+    #[cfg(test)]
+    pub(crate) fn generate_for_tests(kind: KeyKind) -> Identity {
         use age::secrecy::ExposeSecret;
-        let secret = LockedBuf::copy_from(key.to_string().expose_secret().as_bytes());
+        match kind {
+            KeyKind::Classic => Identity::from_line_for_tests(
+                crate::crypto::x25519::generate()
+                    .to_string()
+                    .expose_secret(),
+            ),
+            KeyKind::PostQuantum => Identity::from_line_for_tests(
+                crate::crypto::pq::generate().to_string().expose_secret(),
+            ),
+        }
+    }
+
+    /// An identity over a private key line of either kind, built as
+    /// [`Identity::for_tests`] builds one.
+    #[cfg(test)]
+    pub(crate) fn from_line_for_tests(line: &str) -> Identity {
+        let KeyLine {
+            secret,
+            recipient,
+            kind,
+        } = KeyLine::parse(line.as_bytes()).expect("a test key line parses");
         Identity {
             device: "test-device".into(),
-            recipient: key.to_public().to_string(),
+            recipient,
+            kind,
             secret,
             locker: Arc::new(crate::crypto::locker::MemLocker),
             page_locked: false,
@@ -171,9 +232,16 @@ impl Identity {
     }
 }
 
-fn parse(secret: &LockedBuf) -> Result<age::x25519::Identity, InvalidKey> {
-    let line = std::str::from_utf8(secret.as_slice()).map_err(|_| InvalidKey("not UTF-8"))?;
-    line.parse().map_err(InvalidKey)
+fn utf8(secret: &LockedBuf) -> Result<&str, InvalidKey> {
+    std::str::from_utf8(secret.as_slice()).map_err(|_| InvalidKey("not UTF-8"))
+}
+
+fn parse_classic(secret: &LockedBuf) -> Result<age::x25519::Identity, InvalidKey> {
+    utf8(secret)?.parse().map_err(InvalidKey)
+}
+
+fn parse_pq(secret: &LockedBuf) -> Result<age::pq::Identity, InvalidKey> {
+    utf8(secret)?.parse().map_err(InvalidKey)
 }
 
 impl Drop for Identity {
@@ -199,14 +267,37 @@ impl std::fmt::Debug for Identity {
         f.debug_struct("Identity")
             .field("device", &self.device)
             .field("recipient", &self.recipient)
+            .field("kind", &self.kind)
             .field("page_locked", &self.page_locked)
             .finish_non_exhaustive()
+    }
+}
+
+/// A key a test can build an [`Identity`] over.
+#[cfg(test)]
+pub(crate) trait KeyLineForTests {
+    fn test_secret_line(&self) -> zeroize::Zeroizing<String>;
+}
+
+#[cfg(test)]
+impl KeyLineForTests for age::x25519::Identity {
+    fn test_secret_line(&self) -> zeroize::Zeroizing<String> {
+        use age::secrecy::ExposeSecret;
+        zeroize::Zeroizing::new(self.to_string().expose_secret().to_string())
+    }
+}
+
+#[cfg(test)]
+impl KeyLineForTests for crate::testsupport::TestKey {
+    fn test_secret_line(&self) -> zeroize::Zeroizing<String> {
+        zeroize::Zeroizing::new(self.secret_line().to_string())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::crypto::KeyKind;
     use age::secrecy::ExposeSecret;
 
     struct Refuses;
@@ -223,6 +314,139 @@ mod tests {
     fn key_line() -> KeyLine {
         let key = crate::crypto::x25519::generate();
         KeyLine::parse(key.to_string().expose_secret().as_bytes()).unwrap()
+    }
+
+    fn line(kind: KeyKind) -> String {
+        match kind {
+            KeyKind::Classic => crate::crypto::x25519::generate()
+                .to_string()
+                .expose_secret()
+                .to_string(),
+            KeyKind::PostQuantum => crate::crypto::pq::generate()
+                .to_string()
+                .expose_secret()
+                .to_string(),
+        }
+    }
+
+    const KINDS: [KeyKind; 2] = [KeyKind::Classic, KeyKind::PostQuantum];
+
+    /// Records every buffer it is asked to lock and unlock, as they were at
+    /// the time, and always succeeds.
+    #[derive(Default)]
+    struct Records {
+        locked: std::sync::Mutex<Vec<Vec<u8>>>,
+        unlocked: std::sync::Mutex<Vec<Vec<u8>>>,
+    }
+
+    impl Locker for Records {
+        fn lock(&self, buf: &[u8]) -> io::Result<()> {
+            self.locked.lock().unwrap().push(buf.to_vec());
+            Ok(())
+        }
+        fn unlock(&self, buf: &[u8]) -> io::Result<()> {
+            self.unlocked.lock().unwrap().push(buf.to_vec());
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn key_line_parse_accepts_a_post_quantum_line_and_derives_its_recipient() {
+        let key = crate::crypto::pq::generate();
+        let parsed = KeyLine::parse(key.to_string().expose_secret().as_bytes()).unwrap();
+        assert_eq!(parsed.recipient(), key.to_public().to_string());
+        assert!(parsed.recipient().starts_with("age1pq1"));
+        assert_eq!(parsed.kind(), KeyKind::PostQuantum);
+    }
+
+    #[test]
+    fn key_line_parse_classifies_a_classic_line() {
+        let key = crate::crypto::x25519::generate();
+        let parsed = KeyLine::parse(key.to_string().expose_secret().as_bytes()).unwrap();
+        assert_eq!(parsed.recipient(), key.to_public().to_string());
+        assert_eq!(parsed.kind(), KeyKind::Classic);
+    }
+
+    // A line with the right prefix and the wrong body is refused, for
+    // each kind, as is one with neither prefix.
+    #[test]
+    fn key_line_parse_refuses_a_bad_line() {
+        for bad in [
+            "AGE-SECRET-KEY-1NOTBECH32",
+            "AGE-SECRET-KEY-PQ-1NOTBECH32",
+            "AGE-PLUGIN-YUBIKEY-1QQQQ",
+            "",
+        ] {
+            assert!(KeyLine::parse(bad.as_bytes()).is_err(), "{bad:?}");
+        }
+        // A classic key's body under the post-quantum prefix: the wrong
+        // length for a seed, and a checksum over the wrong hrp.
+        let classic = line(KeyKind::Classic);
+        let relabelled = classic.replacen("AGE-SECRET-KEY-1", "AGE-SECRET-KEY-PQ-1", 1);
+        assert!(KeyLine::parse(relabelled.as_bytes()).is_err());
+    }
+
+    #[test]
+    fn decryptor_decrypts_for_both_kinds() {
+        for kind in KINDS {
+            let id = Identity::generate_for_tests(kind);
+            let to = crate::crypto::crypt::Recipient::parse(id.recipient()).unwrap();
+            let ct = crate::crypto::crypt::encrypt(b"for one kind", &[to]).unwrap();
+            let pt = crate::crypto::crypt::decrypt_with(&ct, id.decryptor().as_ref()).unwrap();
+            assert_eq!(pt, b"for one kind", "{kind}");
+        }
+    }
+
+    #[test]
+    fn generate_for_tests_builds_both_kinds() {
+        for kind in KINDS {
+            let id = Identity::generate_for_tests(kind);
+            assert_eq!(id.kind(), kind);
+            assert_eq!(
+                crate::crypto::KeyKind::of_recipient(id.recipient()),
+                Some(kind)
+            );
+            assert!(!id.page_locked());
+        }
+    }
+
+    #[test]
+    fn debug_never_prints_the_key_for_either_kind() {
+        for kind in KINDS {
+            let secret = line(kind);
+            let u = Identity::from_key(
+                "d",
+                KeyLine::parse(secret.as_bytes()).unwrap(),
+                Arc::new(Records::default()),
+            );
+            let shown = format!("{:?}", u.identity);
+            assert!(!shown.contains(&secret), "{kind}: {shown}");
+            assert!(!shown.contains("AGE-SECRET-KEY"), "{kind}: {shown}");
+            assert!(shown.contains(u.identity.recipient()), "{kind}");
+        }
+    }
+
+    // The key is wiped before its page lock comes off, whichever kind it is:
+    // the locker's unlock sees the range it locked, all zeros.
+    #[test]
+    fn drop_zeroes_the_key_for_either_kind() {
+        for kind in KINDS {
+            let secret = line(kind);
+            let records = Arc::new(Records::default());
+            let u = Identity::from_key(
+                "d",
+                KeyLine::parse(secret.as_bytes()).unwrap(),
+                records.clone(),
+            );
+            assert!(u.identity.page_locked());
+            drop(u);
+            let locked = records.locked.lock().unwrap().clone();
+            let unlocked = records.unlocked.lock().unwrap().clone();
+            assert_eq!(locked, vec![secret.as_bytes().to_vec()], "{kind}");
+            assert_eq!(unlocked.len(), 1, "{kind}");
+            assert_eq!(unlocked[0].len(), secret.len(), "{kind}");
+            assert!(unlocked[0].iter().all(|&b| b == 0), "{kind}: not wiped");
+        }
     }
 
     #[test]

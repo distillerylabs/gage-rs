@@ -80,7 +80,7 @@ g erin -- clone "$R" --device erin-laptop
 g erin -i "$(lines "$(pw erin)" "$(pw erin)")" -- identity enroll --device erin-laptop
 expect_exit 0
 ERIN_CODE="$(grep -oE 'GAGE(-[A-Z0-9]{4}){4}' <<<"$OUT$ERR" | head -1)"
-ERIN_KEY="$(grep -oE 'age1[0-9a-z]{58}' <<<"$OUT$ERR" | head -1)"
+ERIN_KEY="$(grep -oE 'age1[0-9a-z]{58,}' <<<"$OUT$ERR" | head -1)"
 g alice -- pull
 g alice -i "$(lines y "$(pw alice)")" -- recipient approve --code "$ERIN_CODE"
 expect_exit 0

@@ -70,6 +70,7 @@ pub enum RunCommand {
     VaultInfo,
     VaultRemove,
     VaultSetDefault,
+    VaultImport,
     IdentityAdd,
     IdentityEnroll,
     IdentityList,
@@ -110,7 +111,7 @@ impl Command {
     /// Every command, in no particular order. Hand-written so a test can
     /// check the registry against it: a variant added to the enums but
     /// not here, or here but not registered, fails that test.
-    pub const ALL: [Command; 45] = {
+    pub const ALL: [Command; 46] = {
         use RunCommand::*;
         use SessionVerb::*;
         [
@@ -125,6 +126,7 @@ impl Command {
             Command::Run(VaultInfo),
             Command::Run(VaultRemove),
             Command::Run(VaultSetDefault),
+            Command::Run(VaultImport),
             Command::Run(IdentityAdd),
             Command::Run(IdentityEnroll),
             Command::Run(IdentityList),
@@ -174,11 +176,11 @@ impl Command {
             Command::Run(run) => match run {
                 Show | Cat | Edit | Rename | Generate | Rm | Mv | Cp => true,
                 Init | Clone | VaultList | VaultInfo | VaultRemove | VaultSetDefault
-                | IdentityAdd | IdentityEnroll | IdentityList | RecipientAdd | RecipientRemove
-                | RecipientList | RecipientPending | RecipientApprove | RecipientDeny
-                | RecipientVerify | RecoveryEnroll | RecoveryRotate | RecoveryVerify | Insert
-                | Ls | Search | Reindex | Sync | Pull | Push | Log | History | GitSetRemote
-                | AuthLogin | AuthStatus | AuthLogout => false,
+                | VaultImport | IdentityAdd | IdentityEnroll | IdentityList | RecipientAdd
+                | RecipientRemove | RecipientList | RecipientPending | RecipientApprove
+                | RecipientDeny | RecipientVerify | RecoveryEnroll | RecoveryRotate
+                | RecoveryVerify | Insert | Ls | Search | Reindex | Sync | Pull | Push | Log
+                | History | GitSetRemote | AuthLogin | AuthStatus | AuthLogout => false,
             },
         }
     }
@@ -334,6 +336,16 @@ pub fn registry() -> Registry {
                 "Change which vault is used when none is given",
                 GROUP_VAULT,
                 Both,
+            ),
+            // One-shot only, like init: it fills a new vault rather than
+            // operating on the session's, and unlocks two vaults at once.
+            command(
+                RunCommand::VaultImport,
+                "vault import",
+                "",
+                "Copy every entry of a classic-key vault into a new post-quantum one",
+                GROUP_VAULT,
+                OneShotOnly,
             ),
             command(
                 RunCommand::IdentityAdd,
@@ -720,7 +732,7 @@ mod tests {
     }
 
     #[test]
-    fn the_registry_names_exactly_the_forty_five_commands_and_their_aliases() {
+    fn the_registry_names_exactly_the_forty_six_commands_and_their_aliases() {
         let reg = registry();
         let names: Vec<&str> = reg.commands.iter().map(|c| c.name).collect();
         assert_eq!(
@@ -737,6 +749,7 @@ mod tests {
                 "vault info",
                 "vault remove",
                 "vault set-default",
+                "vault import",
                 "identity add",
                 "identity enroll",
                 "identity list",

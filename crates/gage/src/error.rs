@@ -93,6 +93,12 @@ pub enum Remedy {
     PassName { plain: bool },
     /// Run where someone can answer, or pre-approve the answer.
     Yes,
+    /// Use a key of the vault's own kind: the one given is `found`, and
+    /// the vault holds `expected` keys (ADR-0087).
+    WrongKeyKind {
+        expected: crate::crypto::KeyKind,
+        found: crate::crypto::KeyKind,
+    },
 }
 
 impl Remedy {

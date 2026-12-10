@@ -158,7 +158,7 @@ fn format_v3_reader_rejects_what_the_spec_rejects() {
     };
 
     for (version, skew) in [
-        (4, VersionSkew::Newer),
+        (5, VersionSkew::Newer),
         (2, VersionSkew::Older),
         (1, VersionSkew::Older),
     ] {

@@ -476,3 +476,73 @@ fn scope_is_honoured_not_treated_as_a_hint() {
         ErrorKind::LockedOrAuth
     );
 }
+
+// --- the vault's key kind (ADR-0087) ------------------------------------------
+
+fn wrong_kind(err: &EnrollmentError, expected: crate::crypto::KeyKind) -> bool {
+    matches!(
+        err,
+        EnrollmentError::InvalidPubkey(crate::crypto::agekey::Error {
+            reason: crate::crypto::agekey::Reason::WrongKind { expected: e, .. },
+            ..
+        }) if *e == expected
+    )
+}
+
+// Sealing a request the vault would refuse to approve is refused first.
+#[test]
+fn seal_takes_only_the_vaults_kind() {
+    use crate::crypto::KeyKind;
+    use crate::trust::recipient::recipient_tests::{Fixture, other_kind};
+    for kind in [KeyKind::Classic, KeyKind::PostQuantum] {
+        let f = Fixture::of_kind(kind);
+        let wrong = crate::testsupport::keypair(other_kind(kind)).1;
+        let err = f
+            .vault
+            .seal_enrollment("phone-1", &wrong, &UnlockMethod::Passphrase, DAY)
+            .unwrap_err();
+        assert!(wrong_kind(&err, kind), "{kind}: {err:?}");
+        assert_eq!(crate::error::HasKind::kind(&err), ErrorKind::Usage);
+
+        let right = crate::testsupport::keypair(kind).1;
+        let req = seal_into(&f.vault, "phone-1", &right, DAY);
+        assert_eq!(req.pubkey, right);
+    }
+}
+
+// A request carrying a key of the other kind (sealed by hand, as a git
+// writer or a code-holder can) is refused as it is opened: before the
+// approver is asked about it, not by `recipient add` after.
+#[test]
+fn open_refuses_a_request_of_the_other_kind() {
+    use crate::crypto::KeyKind;
+    use crate::trust::recipient::recipient_tests::{Fixture, other_kind};
+    for kind in [KeyKind::Classic, KeyKind::PostQuantum] {
+        let f = Fixture::of_kind(kind);
+        let wrong = crate::testsupport::keypair(other_kind(kind)).1;
+        let (_, code) = crate::testsupport::file_unchecked_request(
+            &f.vault,
+            "phone-1",
+            &wrong,
+            hours(0),
+            hours(24),
+            hours(24),
+        );
+        let err = open_all(&f.vault, &code).unwrap_err();
+        assert!(wrong_kind(&err, kind), "{kind}: {err:?}");
+
+        // The same request with the vault's own kind opens.
+        let right = crate::testsupport::keypair(kind).1;
+        let (_, code) = crate::testsupport::file_unchecked_request(
+            &f.vault,
+            "phone-2",
+            &right,
+            hours(0),
+            hours(24),
+            hours(24),
+        );
+        let opened = open_all(&f.vault, &code).unwrap();
+        assert_eq!(opened.len(), 1);
+        assert_eq!(opened[0].pubkey, right);
+    }
+}

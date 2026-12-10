@@ -1062,7 +1062,7 @@ struct Straddle {
     id_a: Identity,
     id_b: Identity,
     shared: Uuid,
-    gone: age::x25519::Identity,
+    gone: crate::testsupport::TestKey,
 }
 
 fn straddle() -> Straddle {
@@ -1077,9 +1077,9 @@ fn straddle() -> Straddle {
     a.vault
         .add_recipient(B_DEVICE, &b_key, &id_a, &unlocks())
         .unwrap();
-    let gone = crate::crypto::x25519::generate();
+    let gone = crate::testsupport::TestKey::generate(crate::storage::vaultconfig::CREATE_KEY_KIND);
     a.vault
-        .add_recipient("gone", &gone.to_public().to_string(), &id_a, &unlocks())
+        .add_recipient("gone", gone.to_public(), &id_a, &unlocks())
         .unwrap();
     b.vault.pull().unwrap();
     let id_b = b.unlock();

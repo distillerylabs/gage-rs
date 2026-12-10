@@ -96,7 +96,10 @@ impl Vault {
                 device: device.to_string(),
             });
         }
-        agekey::validate_recipient(pubkey).map_err(EnrollmentError::InvalidPubkey)?;
+        // The vault's kind: a request a v4 vault would refuse to approve is
+        // refused before it is sealed (ADR-0087).
+        let kind = vaultconfig::load(&self.config_path())?.key_kind();
+        agekey::validate_recipient_for(pubkey, kind).map_err(EnrollmentError::InvalidPubkey)?;
         if !method.is_supported() {
             return Err(EnrollmentError::UnknownMethod {
                 method: method.to_string(),
@@ -223,6 +226,11 @@ impl Vault {
                 "its sealed public key is not an age recipient".into(),
             ));
         }
+        // Well-formed but of the other kind: refused here, before the
+        // approver is asked about it, rather than by `recipient add` after
+        // (ADR-0087). The config is the authoritative guard either way.
+        let kind = vaultconfig::load(&self.config_path())?.key_kind();
+        agekey::validate_recipient_for(&p.pubkey, kind).map_err(EnrollmentError::InvalidPubkey)?;
         if !p.method.is_supported() {
             return Err(malformed(format!(
                 "its sealed method {:?} is not one this build performs",

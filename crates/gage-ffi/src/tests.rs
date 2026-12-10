@@ -18,7 +18,7 @@ use gage::storage::xdgpaths::Dirs;
 use gage::storage::{identityfile, paths};
 use gage::sync::remotesync::RemoteSyncer;
 use gage::sync::{gitrepo, syncerr};
-use gage::testsupport::fast_scrypt;
+use gage::testsupport::{fast_scrypt, format_v3};
 use gage::trust::recipient;
 use gage::{CreateSpec, ErrorKind, InitSpec, UnlockMethod, VaultId, VaultType};
 use uuid::Uuid;
@@ -27,8 +27,8 @@ use zeroize::Zeroizing;
 use crate::{
     CloneRemoval, ClonedVault, GageError, Identity, PromptError, Prompter, Remedy, RemoteAccess,
     RemovedVault, Roots, UnlockKind, UnlockPurpose, UnlockRequest, UnlockResponse, Vault,
-    VaultRemote, Warning, check_remote_token, clone_vault, init_vault, remote_token_hosts,
-    remove_remote_token, remove_vault, save_remote_token,
+    VaultInfo, VaultRemote, Warning, check_remote_token, clone_vault, init_vault,
+    remote_token_hosts, remove_remote_token, remove_vault, save_remote_token,
 };
 
 const PASSPHRASE: &str = "correct horse battery staple";
@@ -60,6 +60,7 @@ impl Fixture {
             &id,
             VAULT,
             DEVICE,
+            gage::storage::vaultconfig::CREATE_KEY_KIND,
             &FakePrompter::new().with_passphrase(PASSPHRASE),
         )
         .unwrap();
@@ -395,7 +396,9 @@ fn a_warnings_remedy_arrives_as_its_own_case() {
     let mut edited = std::fs::read_to_string(&recipients).unwrap();
     edited.push_str(&format!(
         "{}\n",
-        gage::recovery::new_recovery_key().unwrap().pubkey
+        gage::recovery::new_recovery_key(gage::storage::vaultconfig::CREATE_KEY_KIND)
+            .unwrap()
+            .pubkey
     ));
     std::fs::write(&recipients, edited).unwrap();
     let prompter = ScriptedPrompter::answering(vec![Answer::Passphrase(PASSPHRASE)]);
@@ -637,6 +640,7 @@ impl Owner {
                 vault_type: VaultType::Git,
                 method: UnlockMethod::Passphrase,
                 device: "laptop".into(),
+                key_kind: gage::storage::vaultconfig::CREATE_KEY_KIND,
                 recipients: Vec::new(),
                 recovery_key: None,
                 remote: Some(remote.path().to_str().unwrap().into()),
@@ -730,7 +734,7 @@ fn init_creates_and_registers_a_vault_that_list_then_reads() {
     assert_eq!(requests.len(), 1, "{requests:?}");
     assert_eq!(requests[0].purpose, UnlockPurpose::Create);
     assert_eq!(requests[0].device, DEVICE);
-    assert!(made.pubkey.starts_with("age1"), "{}", made.pubkey);
+    assert!(made.pubkey.starts_with("age1pq1"), "{}", made.pubkey);
     assert_eq!(made.vault.inner.path, phone.vault_dir());
 
     // Registered: a later launch finds it by name.
@@ -789,11 +793,48 @@ fn init_returns_the_recovery_key_only_when_asked_and_lists_it_as_a_recipient() {
     )
     .unwrap();
     let key = made.recovery_key.as_deref().unwrap();
-    assert!(key.starts_with("AGE-SECRET-KEY-1"), "not a private key");
+    assert!(key.starts_with("AGE-SECRET-KEY-PQ-1"), "not a private key");
     assert_eq!(made.vault.inner.info().unwrap().recipients, 2);
     assert!(
         !format!("{made:?}").contains(key),
         "Debug printed the recovery key"
+    );
+}
+
+#[test]
+fn info_reports_format_4_for_a_new_vault() {
+    let phone = Phone::new();
+    let made = init_vault(
+        phone.roots(),
+        VAULT.into(),
+        DEVICE.into(),
+        None,
+        false,
+        answering_passphrase(),
+    )
+    .unwrap();
+
+    assert_eq!(made.vault.info().unwrap(), VaultInfo { format_version: 4 });
+    let reopened = Vault::open(phone.roots(), VAULT.into()).unwrap();
+    assert_eq!(reopened.info().unwrap().format_version, 4);
+}
+
+#[test]
+fn info_reports_format_3_for_a_v3_vault_which_still_reads() {
+    let installed = format_v3::install();
+    let roots = roots_of(&installed.dirs);
+
+    let vault = Vault::open(roots, format_v3::VAULT_NAME.into()).unwrap();
+
+    assert_eq!(vault.info().unwrap(), VaultInfo { format_version: 3 });
+    let identity = vault
+        .unlock(ScriptedPrompter::answering(vec![Answer::Passphrase(
+            format_v3::PASSPHRASE,
+        )]))
+        .unwrap();
+    assert_eq!(
+        vault.list(identity).unwrap().len(),
+        format_v3::ENTRIES.len()
     );
 }
 
@@ -882,7 +923,8 @@ fn enroll_returns_the_code_and_expiry_and_publishes_the_request() {
     assert!(request.published);
     assert!(!request.code.is_empty());
     assert_eq!(request.device, DEVICE);
-    assert!(request.pubkey.starts_with("age1"));
+    // The vault is v4, so the request is for a post-quantum key.
+    assert!(request.pubkey.starts_with("age1pq1"), "{}", request.pubkey);
     let left = request.expires.duration_since(SystemTime::now()).unwrap();
     assert!(left <= gage::enrollment::DEFAULT_ENROLLMENT_TTL, "{left:?}");
     assert!(left > Duration::from_secs(23 * 60 * 60), "{left:?}");
@@ -1101,10 +1143,11 @@ fn a_clone_this_build_cannot_read_rolls_back_as_a_conflict() {
     let owner = Owner::publishing(&[]);
     let other = gittest::Device::clone(owner.remote.path());
     let raw = other.read(".gage/config.toml");
-    let current = format!(
-        "format_version = {}",
-        gage::storage::vaultconfig::CURRENT_FORMAT_VERSION
-    );
+    let current = raw
+        .lines()
+        .find(|l| l.starts_with("format_version = "))
+        .unwrap()
+        .to_string();
     other.write_commit_push(
         ".gage/config.toml",
         &raw.replace(&current, "format_version = 99"),

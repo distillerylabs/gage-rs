@@ -109,7 +109,7 @@ fn printed_key(stdout: &str) -> String {
 }
 
 fn stray_key() -> String {
-    gage::crypto::x25519::generate().to_public().to_string()
+    gage::testsupport::keypair(gage::storage::vaultconfig::CREATE_KEY_KIND).1
 }
 
 pub(crate) fn identity_files(env: &Env) -> Vec<String> {

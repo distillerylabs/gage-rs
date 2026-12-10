@@ -435,9 +435,11 @@ fn parse_id(id: &str) -> Result<Uuid, GageError> {
 #[derive(uniffi::Record)]
 pub struct InitializedVault {
     pub vault: Arc<Vault>,
-    /// This device's public key.
+    /// This device's public key: `age1pq1...`, since a new vault is
+    /// post-quantum (format 4, ADR-0087).
     pub pubkey: String,
-    /// The recovery key's private half, when asked for: `AGE-SECRET-KEY-1...`.
+    /// The recovery key's private half, when asked for:
+    /// `AGE-SECRET-KEY-PQ-1...`.
     /// gage keeps no copy, so this is the one chance to deliver it. It is not
     /// encrypted; treat it as you would the secrets it opens.
     pub recovery_key: Option<String>,
@@ -471,6 +473,8 @@ pub struct ClonedVault {
 #[derive(uniffi::Record)]
 pub struct EnrollmentRequest {
     pub device: String,
+    /// The new key, of the kind the vault holds: `age1pq1...` in a format 4
+    /// vault, `age1...` in a format 3 one.
     pub pubkey: String,
     /// The code to show the person, to carry to someone who can already read
     /// the vault. It is not the passphrase, and the passphrase is never to be
@@ -532,10 +536,16 @@ pub fn init_vault(
     let dirs = roots.dirs();
     // The name becomes a path component below, so it is checked first.
     gage::vault::check_name(&name).map_err(GageError::from_core)?;
-    let mut recovery = with_recovery_key
-        .then(new_recovery_key)
-        .transpose()
-        .map_err(GageError::from_core)?;
+    // An `if`, not `.then(|| …)`: a closure returning `RecoveryError`
+    // crosses clippy's `result_large_err` limit on Windows.
+    let mut recovery = if with_recovery_key {
+        Some(
+            new_recovery_key(gage::storage::vaultconfig::CREATE_KEY_KIND)
+                .map_err(GageError::from_core)?,
+        )
+    } else {
+        None
+    };
     let made = gage::Vault::init(
         &dirs,
         &InitSpec {
@@ -544,6 +554,7 @@ pub fn init_vault(
             vault_type: VaultType::Git,
             method: UnlockMethod::Passphrase,
             device,
+            key_kind: gage::storage::vaultconfig::CREATE_KEY_KIND,
             recipients: Vec::new(),
             recovery_key: recovery.as_ref().map(|key| key.pubkey.clone()),
             remote,
@@ -736,6 +747,15 @@ pub struct VaultRemote {
     pub token_host: Option<String>,
 }
 
+/// What [`Vault::info`] reports, read from the vault itself.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct VaultInfo {
+    /// The committed `format_version`: 3 for a vault of classic keys, 4 for
+    /// post-quantum ones (ADR-0087). Both are read and written; moving a
+    /// vault from 3 to 4 is the CLI's `vault import`.
+    pub format_version: i64,
+}
+
 /// One registered vault.
 #[derive(Debug, uniffi::Object)]
 pub struct Vault {
@@ -771,6 +791,15 @@ impl Vault {
             url: r.url,
             token_host: r.token_host,
         }))
+    }
+
+    /// The vault's committed format, read from the vault on every call.
+    /// Unlocks nothing.
+    pub fn info(&self) -> Result<VaultInfo, GageError> {
+        let info = self.inner.info().map_err(GageError::from_core)?;
+        Ok(VaultInfo {
+            format_version: info.format_version,
+        })
     }
 
     /// [`check_remote_token`] against this vault's remote: for Settings, a

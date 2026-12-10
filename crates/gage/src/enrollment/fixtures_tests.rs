@@ -23,7 +23,7 @@ pub(crate) fn vault() -> Fixture {
 
 /// A fresh age public key: what a joining device puts in a request.
 pub(crate) fn new_pubkey() -> String {
-    crate::crypto::x25519::generate().to_public().to_string()
+    crate::testsupport::keypair(crate::storage::vaultconfig::CREATE_KEY_KIND).1
 }
 
 /// A freshly generated code in its display form.

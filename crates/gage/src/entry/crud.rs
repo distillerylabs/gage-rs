@@ -470,19 +470,35 @@ impl Vault {
         prompter: &dyn Prompter,
         f: impl FnOnce() -> Result<T, E>,
     ) -> Result<T, E> {
+        Vault::with_two_locks(a, b, timeout, || {
+            a.reset_dirty_work_tree(prompter)?;
+            if a.id != b.id {
+                b.reset_dirty_work_tree(prompter)?;
+            }
+            f()
+        })
+    }
+
+    /// The two locks [`Vault::with_two_vault_locks`] takes, in the same
+    /// vault-id order, with no reset: for `vault import`, which resets
+    /// only the vault it writes, since a reset of the source would discard
+    /// files in a vault import promises not to touch. One id takes its one
+    /// lock once.
+    pub(crate) fn with_two_locks<T, E: From<LockError>>(
+        a: &Vault,
+        b: &Vault,
+        timeout: Duration,
+        f: impl FnOnce() -> Result<T, E>,
+    ) -> Result<T, E> {
         if a.id == b.id {
-            return a.with_vault_write(timeout, prompter, f);
+            return a.with_write_lock(timeout, f);
         }
         let (first, second) = if a.id < b.id { (a, b) } else { (b, a) };
         let held_first = vaultlock::Lock::acquire(&first.prepare_lock_file()?, timeout)
             .map_err(LockError::from)?;
         let held_second = vaultlock::Lock::acquire(&second.prepare_lock_file()?, timeout)
             .map_err(LockError::from)?;
-        let result = (|| {
-            first.reset_dirty_work_tree(prompter)?;
-            second.reset_dirty_work_tree(prompter)?;
-            f()
-        })();
+        let result = f();
         let released = held_second.release().and(held_first.release());
         match (result, released) {
             (Ok(v), Ok(())) => Ok(v),
@@ -549,7 +565,10 @@ impl Vault {
     /// does this" is likely, not provable, so the reset is never silent. A
     /// clean tree is: a warning on every write would teach people to skip
     /// the one that matters.
-    fn reset_dirty_work_tree(&self, prompter: &dyn Prompter) -> Result<(), gitrepo::Error> {
+    pub(crate) fn reset_dirty_work_tree(
+        &self,
+        prompter: &dyn Prompter,
+    ) -> Result<(), gitrepo::Error> {
         let discarded = gitrepo::reset_hard(&self.path)?;
         if discarded.is_empty() {
             return Ok(());

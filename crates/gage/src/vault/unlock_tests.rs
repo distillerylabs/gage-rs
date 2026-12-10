@@ -6,8 +6,9 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+use crate::crypto::CLASSIC_SECRET_KEY_PREFIX as SECRET_KEY_PREFIX;
+use crate::crypto::KeyKind;
 use crate::crypto::crypt::{self, Recipient};
-use crate::crypto::identity::SECRET_KEY_PREFIX;
 use crate::crypto::locker::Locker;
 use crate::crypto::memlock;
 use crate::error::{ErrorKind, HasKind, Remedy};
@@ -15,7 +16,7 @@ use crate::prompter::{FakePrompter, Kind, PromptError, Purpose};
 use crate::storage::config::{self, Global, VaultEntry};
 use crate::storage::identityfile::{self, MARKER_FILE_NAME, UnlockError};
 use crate::storage::paths;
-use crate::storage::vaultconfig::VaultId;
+use crate::storage::vaultconfig::{self, VaultId};
 use crate::storage::xdgpaths::Dirs;
 use crate::testsupport::fast_scrypt;
 use crate::vault::{CreateSpec, Vault};
@@ -72,11 +73,16 @@ impl Machine {
     }
 
     fn create_identity(&self, id: &VaultId, name: &str, device: &str) -> String {
+        self.create_identity_of(id, name, device, KeyKind::Classic)
+    }
+
+    fn create_identity_of(&self, id: &VaultId, name: &str, device: &str, kind: KeyKind) -> String {
         identityfile::create(
             &self.dirs,
             id,
             name,
             device,
+            kind,
             &FakePrompter::new().with_passphrase(PASSPHRASE),
         )
         .unwrap()
@@ -400,7 +406,8 @@ fn create_identity_writes_the_file_with_tight_permissions() {
     let id = VaultId::new();
     let p = prompter(&[PASSPHRASE]);
 
-    let pubkey = identityfile::create(&m.dirs, &id, "personal", "laptop-1", &p).unwrap();
+    let pubkey =
+        identityfile::create(&m.dirs, &id, "personal", "laptop-1", KeyKind::Classic, &p).unwrap();
 
     let path = m.identity_path(&id, "laptop-1");
     assert_eq!(
@@ -492,8 +499,15 @@ fn create_identity_file_is_passphrase_wrapped_and_sole_recipient() {
 fn create_identity_rejects_an_empty_passphrase() {
     let m = Machine::new();
     let id = VaultId::new();
-    let err =
-        identityfile::create(&m.dirs, &id, "personal", "laptop-1", &prompter(&[""])).unwrap_err();
+    let err = identityfile::create(
+        &m.dirs,
+        &id,
+        "personal",
+        "laptop-1",
+        KeyKind::Classic,
+        &prompter(&[""]),
+    )
+    .unwrap_err();
     assert!(matches!(err, UnlockError::EmptyPassphrase), "{err}");
     assert!(
         !m.identities_root().exists(),
@@ -540,6 +554,65 @@ fn identity_file_is_age_keygen_compatible() {
     assert_eq!(String::from_utf8(derived).unwrap(), format!("{pubkey}\n"));
 }
 
+// The same file with a post-quantum key line: still age-keygen's shape, and
+// still one key that stock age reads.
+#[test]
+fn a_post_quantum_identity_file_holds_a_pq_key_line() {
+    let m = Machine::new();
+    let id = VaultId::new();
+    let pubkey = m.create_identity_of(&id, "personal", "laptop-1", KeyKind::PostQuantum);
+    assert!(pubkey.starts_with("age1pq1"), "{}", &pubkey[..10]);
+    let wrapped = std::fs::read(m.identity_path(&id, "laptop-1")).unwrap();
+    assert!(
+        !String::from_utf8_lossy(&wrapped).contains("AGE-SECRET-KEY"),
+        "the identity file holds a plaintext key line"
+    );
+
+    let plaintext = age::decrypt(&crypt::scrypt_identity(PASSPHRASE), &wrapped).unwrap();
+    let text = String::from_utf8(plaintext.clone()).unwrap();
+    let lines: Vec<&str> = text.trim_end_matches('\n').split('\n').collect();
+    assert_eq!(lines.len(), 3, "{} lines", lines.len());
+    assert!(lines[0].starts_with("# created: "));
+    assert_eq!(lines[1], format!("# public key: {pubkey}"));
+    assert!(
+        lines[2].starts_with("AGE-SECRET-KEY-PQ-1"),
+        "{}",
+        &lines[2][..19]
+    );
+
+    let file = age::IdentityFile::from_buffer(plaintext.as_slice()).unwrap();
+    let mut derived = Vec::new();
+    file.write_recipients_file(&mut derived).unwrap();
+    assert_eq!(String::from_utf8(derived).unwrap(), format!("{pubkey}\n"));
+}
+
+// A post-quantum identity file unwraps with its passphrase into an
+// identity of that kind, and decrypts what was sealed to its key.
+#[test]
+fn a_post_quantum_identity_file_unlocks() {
+    let m = Machine::new();
+    let vault_id = VaultId::new();
+    m.register("personal", &vault_id, "laptop-1", "passphrase");
+    let pubkey = m.create_identity_of(&vault_id, "personal", "laptop-1", KeyKind::PostQuantum);
+    let v = m.vault("personal", &vault_id);
+
+    let id = v.unlock(&prompter(&[PASSPHRASE])).unwrap();
+    assert_eq!(id.kind(), KeyKind::PostQuantum);
+    assert_eq!(id.recipient(), pubkey);
+    let ct = crypt::encrypt(b"pq", &[Recipient::parse(&pubkey).unwrap()]).unwrap();
+    assert_eq!(crypt::decrypt(&ct, &id).unwrap(), b"pq");
+}
+
+// The classic path is unchanged: what every v3 vault's device holds.
+#[test]
+fn a_classic_identity_file_still_unlocks_as_classic() {
+    let m = Machine::new();
+    let (v, pubkey) = m.unlockable("personal", "laptop-1");
+    let id = v.unlock(&prompter(&[PASSPHRASE])).unwrap();
+    assert_eq!(id.kind(), KeyKind::Classic);
+    assert_eq!(id.recipient(), pubkey);
+}
+
 // Creating an identity file reuses an existing one: never
 // overwrite the only copy of a private key; reuse it, and say so.
 #[test]
@@ -550,7 +623,8 @@ fn create_identity_reuses_an_existing_file() {
     let before = std::fs::read(m.identity_path(&id, "laptop-1")).unwrap();
 
     let p = prompter(&[PASSPHRASE]);
-    let second = identityfile::create(&m.dirs, &id, "personal", "laptop-1", &p).unwrap();
+    let second =
+        identityfile::create(&m.dirs, &id, "personal", "laptop-1", KeyKind::Classic, &p).unwrap();
 
     assert_eq!(second, first);
     assert_eq!(
@@ -592,6 +666,7 @@ fn create_identity_reuse_rejects_wrong_passphrase() {
         &id,
         "personal",
         "laptop-1",
+        KeyKind::Classic,
         &prompter_then_gives_up(&["a different passphrase"]),
     )
     .unwrap_err();
@@ -611,6 +686,7 @@ fn create_identity_refuses_an_unsafe_device_name() {
         &VaultId::new(),
         "personal",
         "../../escape",
+        KeyKind::Classic,
         &FakePrompter::new(),
     )
     .unwrap_err();
@@ -1180,11 +1256,118 @@ fn warnings_leave_gages_name_to_the_frontend() {
         .unlock(&p)
         .unwrap();
     // The reuse warning: create finds this device's file already there.
-    identityfile::create(&m.dirs, &vault_id, "personal", "laptop-1", &p).unwrap();
+    identityfile::create(
+        &m.dirs,
+        &vault_id,
+        "personal",
+        "laptop-1",
+        KeyKind::Classic,
+        &p,
+    )
+    .unwrap();
 
     let warnings = p.warnings();
     assert_eq!(warnings.len(), 2, "{warnings:?}");
     for w in &warnings {
         assert!(!w.contains("gage: "), "names gage itself: {w}");
     }
+}
+
+// --- the vault's key kind (ADR-0087) ------------------------------------------
+
+/// Writes a valid committed config at `version` for `vault`, listing one
+/// recipient of that version's kind.
+fn write_config_at(vault: &Vault, version: i64) {
+    let kind = vaultconfig::key_kind_for(version).unwrap();
+    let file = vaultconfig::File {
+        vault: vaultconfig::VaultMeta {
+            name: vault.name.clone(),
+            id: vault.id.clone(),
+            vault_type: vaultconfig::VaultType::Git,
+            format_version: version,
+            created: "2026-12-07".into(),
+        },
+        method: vaultconfig::Method::default(),
+        recipients: vec![vaultconfig::Recipient {
+            device: "someone-else".into(),
+            pubkey: crate::testsupport::keypair(kind).1,
+        }],
+    };
+    vaultconfig::save(&vault.config_path(), &file).unwrap();
+}
+
+// An identity of the other kind can't read the vault however it is
+// retried: a misfiled or corrupt identity, not a wrong passphrase.
+#[test]
+fn unlock_refuses_an_identity_of_the_other_kind() {
+    for (version, held) in [(4, KeyKind::Classic), (3, KeyKind::PostQuantum)] {
+        let m = Machine::new();
+        let id = VaultId::new();
+        m.register("personal", &id, "laptop-1", "passphrase");
+        m.create_identity_of(&id, "personal", "laptop-1", held);
+        let vault = m.vault("personal", &id);
+        write_config_at(&vault, version);
+
+        let p = prompter(&[PASSPHRASE]);
+        let err = vault.unlock(&p).unwrap_err();
+
+        match &err {
+            UnlockError::KeyKindMismatch {
+                device,
+                expected,
+                found,
+            } => {
+                assert_eq!(device, "laptop-1");
+                assert_eq!(Some(*expected), vaultconfig::key_kind_for(version));
+                assert_eq!(*found, held);
+            }
+            other => panic!("{version}: {other:?}"),
+        }
+        assert_eq!(err.kind(), ErrorKind::Conflict);
+        // Asked once, and not again: retrying can't fix it.
+        assert_eq!(p.unlock_requests().len(), 1);
+    }
+}
+
+#[test]
+fn unlock_accepts_an_identity_of_the_vaults_kind() {
+    for (version, held) in [(3, KeyKind::Classic), (4, KeyKind::PostQuantum)] {
+        let m = Machine::new();
+        let id = VaultId::new();
+        m.register("personal", &id, "laptop-1", "passphrase");
+        m.create_identity_of(&id, "personal", "laptop-1", held);
+        let vault = m.vault("personal", &id);
+        write_config_at(&vault, version);
+        let identity = vault.unlock(&prompter(&[PASSPHRASE])).unwrap();
+        assert_eq!(identity.kind(), held);
+    }
+}
+
+// `create` reuses a file it finds; one of the other kind would hand the
+// vault a key it refuses, so it is refused here, nearer the cause.
+#[test]
+fn create_refuses_to_reuse_an_identity_of_the_other_kind() {
+    let m = Machine::new();
+    let id = VaultId::new();
+    m.create_identity_of(&id, "personal", "laptop-1", KeyKind::Classic);
+    let err = identityfile::create(
+        &m.dirs,
+        &id,
+        "personal",
+        "laptop-1",
+        KeyKind::PostQuantum,
+        &prompter(&[PASSPHRASE]),
+    )
+    .unwrap_err();
+    assert!(
+        matches!(
+            err,
+            UnlockError::KeyKindMismatch {
+                expected: KeyKind::PostQuantum,
+                found: KeyKind::Classic,
+                ..
+            }
+        ),
+        "{err:?}"
+    );
 }

@@ -219,11 +219,14 @@ fn collisions_knowable_from_the_flags_fail_before_the_device_key_exists() {
     let mut s = spec(&root, vec![flag.clone()]);
     s.extra_recipients = vec![extra(RECOVERY_DEVICE_LABEL, &flag)];
     assert_eq!(
-        s.validate_without_device_key().unwrap_err().kind(),
+        s.validate_without_device_key(crate::crypto::KeyKind::Classic)
+            .unwrap_err()
+            .kind(),
         ErrorKind::Conflict
     );
     s.extra_recipients = vec![extra(RECOVERY_DEVICE_LABEL, &other)];
-    s.validate_without_device_key().unwrap();
+    s.validate_without_device_key(crate::crypto::KeyKind::Classic)
+        .unwrap();
 }
 
 #[test]
@@ -256,7 +259,7 @@ fn entry_encrypted_to_the_vault_decrypts_with_the_recovery_secret_alone() {
     fast_scrypt();
     let root = tempfile::tempdir().unwrap();
     let device = crate::crypto::x25519::generate();
-    let recovery = new_recovery_key().unwrap();
+    let recovery = new_recovery_key(crate::crypto::KeyKind::Classic).unwrap();
     let mut s = spec(&root, vec![device.to_public().to_string()]);
     s.extra_recipients = vec![extra(RECOVERY_DEVICE_LABEL, &recovery.pubkey)];
     let vault = Vault::create(&dirs_in(root.path()), &s).unwrap();
@@ -287,7 +290,9 @@ fn a_recipient_n_label_collision_fails_before_the_device_key_exists() {
     let mut s = spec(&root, vec![key()]);
     s.extra_recipients = vec![extra("recipient-2", &key())];
     assert_eq!(
-        s.validate_without_device_key().unwrap_err().kind(),
+        s.validate_without_device_key(crate::crypto::KeyKind::Classic)
+            .unwrap_err()
+            .kind(),
         ErrorKind::Conflict
     );
 }

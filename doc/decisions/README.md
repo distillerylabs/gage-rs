@@ -62,6 +62,7 @@ by this log; a format change needs an ADR as well as a new spec.
 - [0065](0065-entry-authentication.md) Entries are authenticated by a per-vault MAC key; format v3; v2 is refused
 - [0066](0066-mac-key-rotation.md) The MAC key rotates when a key is dropped; retired keys stay for history; a merge straddling a key change is re-stamped
 - [0067](0067-key-continuity.md) A device refuses a key file that doesn't continue the key it last saw
+- [0087](0087-format-v4-post-quantum-recipients.md) Format v4: post-quantum recipients; v3 kept; the kind follows the version; an in-place version change is refused
 
 ### Git and sync
 
@@ -82,7 +83,7 @@ by this log; a format change needs an ADR as well as a new spec.
 ### Crypto and secret memory
 
 - [0022](0022-age-crate.md) The `age` crate, default features
-- [0086](0086-age-0-13-stays-on-x25519.md) On `age` 0.13, gage stays on X25519 keys
+- [0086](0086-age-0-13-stays-on-x25519.md) On `age` 0.13, gage stays on X25519 keys (superseded by 0087)
 - [0023](0023-identity-secret.md) `Identity` holds its key in locked memory
 - [0024](0024-scrypt-hook.md) The scrypt work factor and its test hook
 - [0025](0025-enroll-scrypt-hook.md) The enrollment seal's work factor and hook

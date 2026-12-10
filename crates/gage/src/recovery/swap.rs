@@ -11,10 +11,11 @@
 use zeroize::Zeroizing;
 
 use super::{RECOVERY_DEVICE_LABEL, RecoveryError, check_device_label_free};
+use crate::crypto::KeyKind;
 use crate::crypto::identity::{Identity, KeyLine, PageLock, Unlocked};
 use crate::entry::WRITE_LOCK_TIMEOUT;
 use crate::prompter::{Prompter, Warning};
-use crate::storage::vaultconfig::Recipient;
+use crate::storage::vaultconfig::{self, Recipient};
 use crate::trust::recipient::{RecipientError, RecipientWrite};
 use crate::vault::{Vault, warn_page_lock_failed};
 use crate::{crypto::agekey, devicename};
@@ -114,12 +115,19 @@ impl Vault {
         // recovery could re-encrypt on a stale tip, or refuse a key a
         // rotation elsewhere has already made current.
         self.sync_on_unlock(prompter);
+        // Before the key is used for anything, as unlock does (ADR-0087).
+        if let Err(e) = self.check_format_version() {
+            return Err(RecipientError::from(
+                crate::trust::trustcache::TrustError::FormatVersionChanged(e),
+            )
+            .into());
+        }
 
         let identity = self.recovery_identity(secret, prompter)?;
         let retired = identity.recipient().to_string();
         // The retired key's own public half, because "retired" has to mean
         // retired: see check_recover_spec.
-        check_recover_spec(spec, &retired)?;
+        check_recover_spec(spec, &retired, self.key_kind()?)?;
 
         let mut add = vec![Recipient {
             device: spec.device.clone(),
@@ -173,7 +181,8 @@ impl Vault {
         identity: &Identity,
         prompter: &dyn Prompter,
     ) -> Result<RotateResult, RecoveryError> {
-        agekey::validate_recipient(new_pubkey).map_err(RecipientError::from)?;
+        agekey::validate_recipient_for(new_pubkey, self.key_kind()?)
+            .map_err(RecipientError::from)?;
 
         let mut retired = None;
         let (reencrypted, commit) = self.swap_recipients(
@@ -257,11 +266,14 @@ impl Vault {
             self.confirm_recipient_trust(prompter)
                 .map_err(RecipientError::from)?;
 
-            let current = self.recipients().map_err(RecipientError::from)?;
+            let file =
+                vaultconfig::load(&self.config_path()).map_err(RecipientError::from)?;
+            let kind = file.key_kind();
+            let current = file.recipients;
             if let Some(inspect) = swap.inspect.as_mut() {
                 inspect(&current)?;
             }
-            let updated = apply_swap(&current, &swap)?;
+            let updated = apply_swap(&current, &swap, kind)?;
 
             // Said before the work: by the time the commit lands there is
             // nothing left to reconsider. Both kinds of removal, since
@@ -344,12 +356,17 @@ impl Vault {
 /// `retired` is the key authorizing the call, and the one collision the
 /// swap structurally can't catch: it removes the recovery label before
 /// checking the additions, so by then the retired key looks unused.
-fn check_recover_spec(spec: &RecoverSpec, retired: &str) -> Result<(), RecoveryError> {
+/// Every key is checked against `kind`, the vault's (ADR-0087).
+fn check_recover_spec(
+    spec: &RecoverSpec,
+    retired: &str,
+    kind: KeyKind,
+) -> Result<(), RecoveryError> {
     if !devicename::valid(&spec.device) {
         return Err(RecipientError::InvalidDeviceName(spec.device.clone()).into());
     }
     check_device_label_free(&spec.device).map_err(RecipientError::from)?;
-    agekey::validate_recipient(&spec.pubkey).map_err(RecipientError::from)?;
+    agekey::validate_recipient_for(&spec.pubkey, kind).map_err(RecipientError::from)?;
     if spec.pubkey == retired {
         return Err(RecoveryError::RetiredKeyReused {
             pubkey: retired.to_string(),
@@ -357,7 +374,7 @@ fn check_recover_spec(spec: &RecoverSpec, retired: &str) -> Result<(), RecoveryE
         });
     }
     if let Some(pubkey) = &spec.new_recovery_pubkey {
-        agekey::validate_recipient(pubkey).map_err(RecipientError::from)?;
+        agekey::validate_recipient_for(pubkey, kind).map_err(RecipientError::from)?;
         if pubkey == retired {
             return Err(RecoveryError::RetiredKeyReused {
                 pubkey: retired.to_string(),
@@ -372,10 +389,13 @@ fn check_recover_spec(spec: &RecoverSpec, retired: &str) -> Result<(), RecoveryE
 }
 
 /// The final list, or why the list can't legally become it. Pure, so every
-/// refusal comes before a byte is written.
+/// refusal comes before a byte is written. `kind` is the vault's, from the
+/// config read under the lock: the authoritative kind check for every
+/// recovery verb.
 fn apply_swap(
     current: &[Recipient],
     swap: &RecipientSwap<'_>,
+    kind: KeyKind,
 ) -> Result<Vec<Recipient>, RecoveryError> {
     let mut updated = Vec::with_capacity(current.len() + swap.add.len());
     let mut removed = Vec::new();
@@ -399,7 +419,7 @@ fn apply_swap(
         if !devicename::valid(&add.device) {
             return Err(RecipientError::InvalidDeviceName(add.device.clone()).into());
         }
-        agekey::validate_recipient(&add.pubkey).map_err(RecipientError::from)?;
+        agekey::validate_recipient_for(&add.pubkey, kind).map_err(RecipientError::from)?;
         if let Some(existing) = updated.iter().find(|r| r.pubkey == add.pubkey) {
             return Err(RecipientError::RecipientExists {
                 device: existing.device.clone(),

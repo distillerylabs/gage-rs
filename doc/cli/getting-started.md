@@ -36,7 +36,7 @@ and as a QR code:
 ```
 gage: "personal" now has a recovery key. This is the only time it will be shown.
 
-    AGE-SECRET-KEY-1...
+    AGE-SECRET-KEY-PQ-1…
 
 Value for "the last 6 characters of the recovery key, to confirm you have saved it":
 ```
@@ -139,7 +139,7 @@ gage: creating identity "laptop-2" for vault "personal".
 ...
 Choose a passphrase:
 Confirm passphrase:
-gage: this device is "laptop-2", public key age1...
+gage: this device is "laptop-2", public key age1pq1…
 
 gage: enrollment request published (expires in 24h).
 
@@ -155,13 +155,13 @@ $ gage recipient approve --code GAGE-ZE3A-FWY7-XPV9-9XZE
 gage: opened 1 pending request.
 
   device:  laptop-2
-  pubkey:  age1...
+  pubkey:  age1pq1…
   method:  passphrase
   created: 2026-09-01 10:15 PDT  (expires in 24h)
 
 Add "laptop-2" as a recipient of "personal"? It will be able to read all 1 entry, including everything already in the vault. [y/N] y
 Enter passphrase for vault "personal" (device laptop-1):
-gage: approved "laptop-2" (age1...)
+gage: approved "laptop-2" (age1pq1…)
 ```
 
 Back on the new device, `gage sync` and you can read the vault. The full

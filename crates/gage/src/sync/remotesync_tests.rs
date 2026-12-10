@@ -38,6 +38,11 @@ pub(crate) struct SyncVault {
 
 impl SyncVault {
     pub(crate) fn new() -> SyncVault {
+        SyncVault::of_kind(vaultconfig::CREATE_KEY_KIND)
+    }
+
+    /// A vault holding keys of `kind`: v3 for classic, v4 for post-quantum.
+    pub(crate) fn of_kind(kind: crate::crypto::KeyKind) -> SyncVault {
         fast_scrypt();
         let root = tempfile::tempdir().unwrap();
         let dirs = Dirs {
@@ -47,7 +52,7 @@ impl SyncVault {
         };
         let remote = gittest::new_bare_remote();
         let id = vaultconfig::VaultId::new();
-        let pubkey = identityfile::create(&dirs, &id, NAME, DEVICE, &unlocks()).unwrap();
+        let pubkey = identityfile::create(&dirs, &id, NAME, DEVICE, kind, &unlocks()).unwrap();
         let path = root.path().join("vault");
         let origin = remote.path().to_str().unwrap().to_string();
         let vault = Vault::create(
@@ -675,7 +680,7 @@ fn recipient_write_warnings(
     let identity = s.unlock();
     let vault = s.vault.clone().with_remote_syncer(syncer);
     let p = FakePrompter::new();
-    let key = crate::crypto::x25519::generate().to_public().to_string();
+    let key = crate::testsupport::keypair(vaultconfig::CREATE_KEY_KIND).1;
     match clause {
         Some(clause) => {
             let add = vaultconfig::Recipient {

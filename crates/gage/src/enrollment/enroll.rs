@@ -111,7 +111,16 @@ impl Vault {
             });
         }
 
-        let pubkey = identityfile::create(self.dirs(), &self.id, &self.name, device, prompter)?;
+        let pubkey = identityfile::create(
+            self.dirs(),
+            &self.id,
+            &self.name,
+            device,
+            // The vault's kind, read under the lock above: a v4 vault's
+            // request carries a post-quantum key (ADR-0087).
+            file.key_kind(),
+            prompter,
+        )?;
         // Passphrase, not what global config or the vault's default says:
         // the payload's method describes how this device stores its key,
         // and `create` has just written (or unlocked) a passphrase-wrapped

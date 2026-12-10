@@ -65,7 +65,7 @@ gage: this passphrase protects this device's private key. It cannot be recovered
 gage: it stays on this device and is never sent to anyone.
 Choose a passphrase:
 Confirm passphrase:
-gage: this device is "laptop-1", public key age1hs5xpch6r8vxwvn7v2zn7va5td2her8lzethz68edtr5zqlnsy9qjz5a9r
+gage: this device is "laptop-1", public key age1pq1qunntzt50hcvy3wfp9dxhwsqmenugyg6nx0p50jcscl28gn…
 
 gage: enrollment request published (expires in 24h).
 
@@ -202,13 +202,13 @@ $ gage recipient approve --code GAGE-EQ7M-ZX5R-42MJ-E5FV
 gage: opened 1 pending request.
 
   device:  laptop-1
-  pubkey:  age1hs5xpch6r8vxwvn7v2zn7va5td2her8lzethz68edtr5zqlnsy9qjz5a9r
+  pubkey:  age1pq1qunntzt50hcvy3wfp9dxhwsqmenugyg6nx0p50jcscl28gn…
   method:  passphrase
   created: 2026-09-11 22:25 PDT  (expires in 24h)
 
 Add "laptop-1" as a recipient of "personal"? It will be able to read all 1 entry, including everything already in the vault. [y/N] y
 Enter passphrase for vault "personal" (device laptop):
-gage: approved "laptop-1" (age1hs5xpch6r8vxwvn7v2zn7va5td2her8lzethz68edtr5zqlnsy9qjz5a9r)
+gage: approved "laptop-1" (age1pq1qunntzt50hcvy3wfp9dxhwsqmenugyg6nx0p50jcscl28gn…)
 gage: 1 recipient added, 1 entry re-encrypted, 1 request cleared; committed locally as 2e3e08e28bd9
 ```
 
@@ -352,7 +352,9 @@ myvault/
 The first enroll creates the directory; a vault that has never had a
 request doesn't have one. Each file is an age file encrypted **to the
 code**, not to any recipient. It holds the device name, public key,
-method, request id, vault id, and expiry.
+method, request id, vault id, and expiry. The public key is of the
+vault's kind, post-quantum in a format 4 vault, so a request there is
+about 2.4 KB. Approval refuses a request whose key is of the other kind.
 
 The property everything rests on is that **`pending/` is inert**. Nothing
 in it can decrypt anything. A request grants access only once an approver
