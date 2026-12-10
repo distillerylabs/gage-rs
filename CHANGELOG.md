@@ -7,6 +7,19 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html) as
 
 ## [Unreleased]
 
+## [0.4.0](https://github.com/distillerylabs/gage-rs/compare/v0.3.1...v0.4.0) - 2026-12-10
+
+### Other
+
+- Refuse a secret key as a recipient without echoing it ([#275](https://github.com/distillerylabs/gage-rs/pull/275))
+- Add vault import: v3 vaults into v4 in one commit ([#269](https://github.com/distillerylabs/gage-rs/pull/269))
+- Add format v4: post-quantum vaults beside v3 ([#268](https://github.com/distillerylabs/gage-rs/pull/268))
+- Add the post-quantum key type alongside X25519 ([#267](https://github.com/distillerylabs/gage-rs/pull/267))
+- Take age 0.13 and stay on X25519 keys ([#262](https://github.com/distillerylabs/gage-rs/pull/262))
+- Say why validate_recipient_for is unused, not which milestone ([#267](https://github.com/distillerylabs/gage-rs/pull/267))
+- Fix lint-selftest and Windows clippy on the M0 change ([#267](https://github.com/distillerylabs/gage-rs/pull/267))
+- Clear RUSTSEC-2026-0620 and take the cargo group bump ([#258](https://github.com/distillerylabs/gage-rs/pull/258))
+
 ### Added
 
 - Format 4: post-quantum vaults. A vault holds hybrid ML-KEM-768 + X25519
