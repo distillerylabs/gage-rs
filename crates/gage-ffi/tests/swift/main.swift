@@ -55,6 +55,8 @@ func basic() {
         let titles = try vault.list(identity: identity).map { $0.title }
         expect(titles == ["alpha", "bravo"], "listed \(titles)")
         print("smoke: listed \(titles)")
+        let info = try vault.info()
+        expect(info.formatVersion == 4, "a new vault reported format \(info.formatVersion)")
     } catch {
         fail("open, unlock or list: \(error)")
     }

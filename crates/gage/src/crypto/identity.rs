@@ -106,7 +106,6 @@ impl KeyLine {
         &self.recipient
     }
 
-    #[cfg(test)]
     pub(crate) fn kind(&self) -> KeyKind {
         self.kind
     }
@@ -187,13 +186,13 @@ impl Identity {
         }
     }
 
-    /// An identity over a bare classic key, unlocked and never page-locked,
-    /// for tests of the crypto wrapper that have no vault or file to unlock
-    /// from.
+    /// An identity over a bare key (classic, or a
+    /// [`TestKey`](crate::testsupport::TestKey) of either kind), unlocked
+    /// and never page-locked, for tests that have no vault or file to
+    /// unlock from.
     #[cfg(test)]
-    pub(crate) fn for_tests(key: &age::x25519::Identity) -> Identity {
-        use age::secrecy::ExposeSecret;
-        Identity::from_line_for_tests(key.to_string().expose_secret())
+    pub(crate) fn for_tests(key: &impl KeyLineForTests) -> Identity {
+        Identity::from_line_for_tests(&key.test_secret_line())
     }
 
     /// A fresh identity of `kind`, built as [`Identity::for_tests`] builds
@@ -213,8 +212,10 @@ impl Identity {
         }
     }
 
+    /// An identity over a private key line of either kind, built as
+    /// [`Identity::for_tests`] builds one.
     #[cfg(test)]
-    fn from_line_for_tests(line: &str) -> Identity {
+    pub(crate) fn from_line_for_tests(line: &str) -> Identity {
         let KeyLine {
             secret,
             recipient,
@@ -269,6 +270,27 @@ impl std::fmt::Debug for Identity {
             .field("kind", &self.kind)
             .field("page_locked", &self.page_locked)
             .finish_non_exhaustive()
+    }
+}
+
+/// A key a test can build an [`Identity`] over.
+#[cfg(test)]
+pub(crate) trait KeyLineForTests {
+    fn test_secret_line(&self) -> zeroize::Zeroizing<String>;
+}
+
+#[cfg(test)]
+impl KeyLineForTests for age::x25519::Identity {
+    fn test_secret_line(&self) -> zeroize::Zeroizing<String> {
+        use age::secrecy::ExposeSecret;
+        zeroize::Zeroizing::new(self.to_string().expose_secret().to_string())
+    }
+}
+
+#[cfg(test)]
+impl KeyLineForTests for crate::testsupport::TestKey {
+    fn test_secret_line(&self) -> zeroize::Zeroizing<String> {
+        zeroize::Zeroizing::new(self.secret_line().to_string())
     }
 }
 

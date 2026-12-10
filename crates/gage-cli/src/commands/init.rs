@@ -21,7 +21,7 @@ use gage::sync::syncerr::Kind;
 use gage::vault::Initialized;
 use gage::{InitSpec, Vault};
 use gage::{UnlockMethod, VaultType};
-use gage::{devicename, storage::paths, sync::remoteauth};
+use gage::{devicename, storage::paths, storage::vaultconfig, sync::remoteauth};
 
 use super::recoverykey::{
     KeyPlan, check_recovery_key_out_path, deliver_recovery_key, plan_recovery_key,
@@ -159,7 +159,7 @@ pub fn run(matches: &ArgMatches, io: &mut Io, prompter: &dyn Prompter) -> Result
     // the library.
     let recovery_key = match plan {
         KeyPlan::None => None,
-        KeyPlan::Show | KeyPlan::File(_) => Some(new_recovery_key(gage::KeyKind::Classic)?),
+        KeyPlan::Show | KeyPlan::File(_) => Some(new_recovery_key(vaultconfig::CREATE_KEY_KIND)?),
     };
     let spec = InitSpec {
         name: name.to_string(),
@@ -167,6 +167,7 @@ pub fn run(matches: &ArgMatches, io: &mut Io, prompter: &dyn Prompter) -> Result
         vault_type,
         method: UnlockMethod::from(flag("method").expect("defaulted")),
         device,
+        key_kind: vaultconfig::CREATE_KEY_KIND,
         recipients: extra_recipients,
         recovery_key: recovery_key.as_ref().map(|key| key.pubkey.clone()),
         remote: flag("remote"),

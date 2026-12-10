@@ -116,7 +116,9 @@ impl Vault {
             &self.id,
             &self.name,
             device,
-            crate::crypto::KeyKind::Classic,
+            // The vault's kind, read under the lock above: a v4 vault's
+            // request carries a post-quantum key (ADR-0087).
+            file.key_kind(),
             prompter,
         )?;
         // Passphrase, not what global config or the vault's default says:

@@ -41,6 +41,26 @@ the whole migration path.
 
 ## Decisions to make first
 
+Resolved 2026-12-08: all five as proposed below, with these refinements,
+which came out of the code:
+
+- **`ImportError` has `Config`, not `Io`.** The version checks read each
+  vault's committed config (`Vault::key_kind`), which fails with
+  `vaultconfig::Error`. Import removes no files itself, so an `Io`
+  variant would have nothing to carry.
+- **The source is read, never reset.** `mv`/`cp` reset both working trees
+  under the locks. Import resets only the destination's: a reset discards
+  files, and the source must stay byte-identical. Both locks are still
+  taken in vault-id order (ADR-0047), so nothing writes the source
+  mid-import. The source is read as `ls` and `show` read it, from the
+  working tree.
+- **The commit message is `gage: vault import`**, added to the commit
+  table in `doc/format/v4.md` §2.8. It names no entry. A source with no
+  entries imports nothing and makes no commit.
+- **A pending push is reported as other writes report it:** a warning
+  through the prompter. The commit stands. `ImportResult` holds no push
+  state.
+
 1. **The library signature.** Proposed: `Vault::import_from(&self, source:
    &Vault, source_identity: &Identity, identity: &Identity, prompter: &dyn
    Prompter) -> Result<ImportResult, ImportError>`, with `self` as the
@@ -75,7 +95,7 @@ the whole migration path.
 
 ### Library (`crates/gage`)
 
-- [ ] **Happy path.**
+- [x] **Happy path.**
   - Test: a v3 source with five entries, one carrying extra fields and a
     multi-line value, imports into an empty v4 destination.
     - Each destination entry has the same title, description, value,
@@ -84,43 +104,43 @@ the whole migration path.
       destination's MAC key.
     - There is one new commit in the destination, and it is pushed.
   - Then: implement `import_from`.
-- [ ] **The source is untouched.**
+- [x] **The source is untouched.**
   - Test: every file in the source tree and its `HEAD` are byte-identical
     afterwards, and nothing was pushed to the source's remote.
-- [ ] **Wrong versions are refused**, before any lock: v4 to v4, v3 to v3,
+- [x] **Wrong versions are refused**, before any lock: v4 to v4, v3 to v3,
   v4 to v3, and the same vault. Each returns its typed error.
-- [ ] **A destination with entries is refused** with `DestNotEmpty`, and
+- [x] **A destination with entries is refused** with `DestNotEmpty`, and
   nothing is written.
-- [ ] **The destination's trust is confirmed first.**
+- [x] **The destination's trust is confirmed first.**
   - Test: if the destination's recipient list changed since this device
     last reviewed it, the prompter is asked before any entry is written.
     Declining writes nothing.
-- [ ] **A failure partway through leaves the destination as it was.**
+- [x] **A failure partway through leaves the destination as it was.**
   - Test: inject a failure at entry k of n (through `Prompter` or an
     unreadable source entry k). The destination's tree and `HEAD` are
     byte-identical to before, with no untracked files.
-- [ ] **One unreadable source entry aborts the whole import.**
+- [x] **One unreadable source entry aborts the whole import.**
   - Test: a source entry with a bad `auth` line gives
     `UnreadableSourceEntry { id }`, and the destination is unchanged.
-- [ ] **A failed push doesn't fail the import.**
+- [x] **A failed push doesn't fail the import.**
   - Test: with an injected `RemoteSyncer` failure, the destination commit
     is still made, and the result reports the push as pending, as other
     writes do.
-- [ ] **`cp`/`mv` across versions.**
+- [x] **`cp`/`mv` across versions.**
   - Test: copying a single entry from v3 to v4 and from v4 to v3 works,
     because each vault enforces only its own kind of key. This needs no new
     code. The test pins it.
 
 ### CLI (`crates/gage-cli`)
 
-- [ ] **`vault import` is registered** in `registry.rs` with
+- [x] **`vault import` is registered** in `registry.rs` with
   `takes_entry_query = false` and one-shot only. Refresh the help snapshots
   deliberately.
-- [ ] **In-process CLI tests:**
+- [x] **In-process CLI tests:**
   - the success output and exit code 0
   - each `ImportError` mapped to its exit code and remedy text
   - in session mode, the command is refused as not available
-- [ ] **`vault info`** prints `format: 4 (post-quantum keys)` or
+- [x] **`vault info`** prints `format: 4 (post-quantum keys)` or
   `format: 3 (classic keys; see \`gage vault import\`)`. Refresh the
   goldens.
 

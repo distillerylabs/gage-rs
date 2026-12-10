@@ -64,7 +64,7 @@ foreach {re reply} $pairs {
         # human copying it from the screen would. QA_RK_SAVE, if set, gets
         # the whole key, so a later step can paste it.
         set buf $expect_out(buffer)
-        if {![regexp {AGE-SECRET-KEY-1[0-9A-Z]+} $buf key]} {
+        if {![regexp {AGE-SECRET-KEY-(?:PQ-)?1[0-9A-Z]+} $buf key]} {
             puts stderr "\ntty.exp: no recovery key on screen to copy"; exit 125
         }
         if {![regexp {last ([0-9]+) characters} $buf -> n]} { set n 6 }

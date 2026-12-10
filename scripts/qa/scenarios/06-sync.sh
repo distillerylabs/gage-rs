@@ -15,7 +15,7 @@ new_vault alice team "$R"
 put alice Shared base
 g bob -- clone "$R" --device bob-laptop
 g bob -i "$(lines "$(pw bob)" "$(pw bob)")" -- identity add --device bob-laptop
-BOB_KEY="$(grep -oE 'age1[0-9a-z]{58}' <<<"$OUT$ERR" | head -1)"
+BOB_KEY="$(grep -oE 'age1[0-9a-z]{58,}' <<<"$OUT$ERR" | head -1)"
 g alice -i "$(unlock alice)" -- recipient add "$BOB_KEY" --device bob-laptop
 g bob -i "$(unlock bob)"$'\nx' -- --yes insert Confirm --value-stdin
 expect_exit 0

@@ -16,7 +16,7 @@ use crate::prompter::{FakePrompter, Kind, PromptError, Purpose};
 use crate::storage::config::{self, Global, VaultEntry};
 use crate::storage::identityfile::{self, MARKER_FILE_NAME, UnlockError};
 use crate::storage::paths;
-use crate::storage::vaultconfig::VaultId;
+use crate::storage::vaultconfig::{self, VaultId};
 use crate::storage::xdgpaths::Dirs;
 use crate::testsupport::fast_scrypt;
 use crate::vault::{CreateSpec, Vault};
@@ -1271,4 +1271,103 @@ fn warnings_leave_gages_name_to_the_frontend() {
     for w in &warnings {
         assert!(!w.contains("gage: "), "names gage itself: {w}");
     }
+}
+
+// --- the vault's key kind (ADR-0087) ------------------------------------------
+
+/// Writes a valid committed config at `version` for `vault`, listing one
+/// recipient of that version's kind.
+fn write_config_at(vault: &Vault, version: i64) {
+    let kind = vaultconfig::key_kind_for(version).unwrap();
+    let file = vaultconfig::File {
+        vault: vaultconfig::VaultMeta {
+            name: vault.name.clone(),
+            id: vault.id.clone(),
+            vault_type: vaultconfig::VaultType::Git,
+            format_version: version,
+            created: "2026-12-07".into(),
+        },
+        method: vaultconfig::Method::default(),
+        recipients: vec![vaultconfig::Recipient {
+            device: "someone-else".into(),
+            pubkey: crate::testsupport::keypair(kind).1,
+        }],
+    };
+    vaultconfig::save(&vault.config_path(), &file).unwrap();
+}
+
+// An identity of the other kind can't read the vault however it is
+// retried: a misfiled or corrupt identity, not a wrong passphrase.
+#[test]
+fn unlock_refuses_an_identity_of_the_other_kind() {
+    for (version, held) in [(4, KeyKind::Classic), (3, KeyKind::PostQuantum)] {
+        let m = Machine::new();
+        let id = VaultId::new();
+        m.register("personal", &id, "laptop-1", "passphrase");
+        m.create_identity_of(&id, "personal", "laptop-1", held);
+        let vault = m.vault("personal", &id);
+        write_config_at(&vault, version);
+
+        let p = prompter(&[PASSPHRASE]);
+        let err = vault.unlock(&p).unwrap_err();
+
+        match &err {
+            UnlockError::KeyKindMismatch {
+                device,
+                expected,
+                found,
+            } => {
+                assert_eq!(device, "laptop-1");
+                assert_eq!(Some(*expected), vaultconfig::key_kind_for(version));
+                assert_eq!(*found, held);
+            }
+            other => panic!("{version}: {other:?}"),
+        }
+        assert_eq!(err.kind(), ErrorKind::Conflict);
+        // Asked once, and not again: retrying can't fix it.
+        assert_eq!(p.unlock_requests().len(), 1);
+    }
+}
+
+#[test]
+fn unlock_accepts_an_identity_of_the_vaults_kind() {
+    for (version, held) in [(3, KeyKind::Classic), (4, KeyKind::PostQuantum)] {
+        let m = Machine::new();
+        let id = VaultId::new();
+        m.register("personal", &id, "laptop-1", "passphrase");
+        m.create_identity_of(&id, "personal", "laptop-1", held);
+        let vault = m.vault("personal", &id);
+        write_config_at(&vault, version);
+        let identity = vault.unlock(&prompter(&[PASSPHRASE])).unwrap();
+        assert_eq!(identity.kind(), held);
+    }
+}
+
+// `create` reuses a file it finds; one of the other kind would hand the
+// vault a key it refuses, so it is refused here, nearer the cause.
+#[test]
+fn create_refuses_to_reuse_an_identity_of_the_other_kind() {
+    let m = Machine::new();
+    let id = VaultId::new();
+    m.create_identity_of(&id, "personal", "laptop-1", KeyKind::Classic);
+    let err = identityfile::create(
+        &m.dirs,
+        &id,
+        "personal",
+        "laptop-1",
+        KeyKind::PostQuantum,
+        &prompter(&[PASSPHRASE]),
+    )
+    .unwrap_err();
+    assert!(
+        matches!(
+            err,
+            UnlockError::KeyKindMismatch {
+                expected: KeyKind::PostQuantum,
+                found: KeyKind::Classic,
+                ..
+            }
+        ),
+        "{err:?}"
+    );
 }

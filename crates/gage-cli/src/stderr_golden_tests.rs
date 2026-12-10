@@ -160,7 +160,13 @@ fn a_module_prefixed_format_version_refusal() {
     let text = std::fs::read_to_string(&config).unwrap();
     std::fs::write(
         &config,
-        text.replace("format_version = 3", "format_version = 4"),
+        text.replace(
+            &format!(
+                "format_version = {}",
+                gage::storage::vaultconfig::CREATE_FORMAT_VERSION
+            ),
+            "format_version = 5",
+        ),
     )
     .unwrap();
     let r = env.cmd(&["ls"]);
@@ -168,7 +174,7 @@ fn a_module_prefixed_format_version_refusal() {
         &env,
         &r,
         ExitCode::Conflict,
-        "gage: $ROOT/data/gage/vaults/personal/.gage/config.toml has format_version 4, this gage understands 3 — upgrade gage\n",
+        "gage: $ROOT/data/gage/vaults/personal/.gage/config.toml has format_version 5, this gage understands 3–4 — upgrade gage\n",
     );
 }
 

@@ -103,9 +103,9 @@ upgrade gage and migrate on their own schedule.
 | # | Doc | Model | Depends on | Status |
 |---|---|---|---|---|
 | M0 [#267](https://github.com/distillerylabs/gage-rs/issues/267) | [m0-pq-crypto.md](m0-pq-crypto.md): post-quantum key type, additive, no format change | **Opus** | parent branch | `[x]` |
-| M1 [#268](https://github.com/distillerylabs/gage-rs/issues/268) | [m1-format-v4.md](m1-format-v4.md): dual-version vaults, kind enforcement, spec, fixture, ADR | **Opus** | M0 | `[ ]` |
-| M2 [#269](https://github.com/distillerylabs/gage-rs/issues/269) | [m2-import.md](m2-import.md): `vault import`, library then CLI | **Opus** | M1 | `[ ]` |
-| M3 [#270](https://github.com/distillerylabs/gage-rs/issues/270) | [m3-bindings-docs-qa.md](m3-bindings-docs-qa.md): bindings, user docs, security model, QA | Sonnet | M2 | `[ ]` |
+| M1 [#268](https://github.com/distillerylabs/gage-rs/issues/268) | [m1-format-v4.md](m1-format-v4.md): dual-version vaults, kind enforcement, spec, fixture, ADR | **Opus** | M0 | `[x]` |
+| M2 [#269](https://github.com/distillerylabs/gage-rs/issues/269) | [m2-import.md](m2-import.md): `vault import`, library then CLI | **Opus** | M1 | `[x]` |
+| M3 [#270](https://github.com/distillerylabs/gage-rs/issues/270) | [m3-bindings-docs-qa.md](m3-bindings-docs-qa.md): bindings, user docs, security model, QA | Sonnet | M2 | `[x]` |
 
 Opus for M0 to M2: they handle key material, the downgrade refusal, and a
 cross-vault write that must be all-or-nothing. M3 is well-specified and

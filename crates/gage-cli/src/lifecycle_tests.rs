@@ -19,10 +19,18 @@ use crate::commands::resolve_device_name;
 use crate::error::ERROR_PREFIX;
 use crate::{BuildInfo, Io};
 
-const RECIPIENT_1: &str = "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m";
+/// A key of the kind `init` creates vaults with, the same for the whole
+/// run.
+static RECIPIENT_1: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    gage::testsupport::keypair(gage::storage::vaultconfig::CREATE_KEY_KIND).1
+});
 /// What every [`Env::run`] answers a passphrase request with.
 pub(crate) const PASSPHRASE: &str = "correct horse battery staple";
-const RECIPIENT_2: &str = "age1g6ltwxkauxtfhedctepamjta92w5cteyxe0zuxju4twpaleleamsjjgs30";
+/// A key of the kind `init` creates vaults with, the same for the whole
+/// run.
+static RECIPIENT_2: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    gage::testsupport::keypair(gage::storage::vaultconfig::CREATE_KEY_KIND).1
+});
 
 /// The hostname every [`Env`] reports unless a test sets another.
 const HOSTNAME: &str = "Test-Host.local";
@@ -570,7 +578,7 @@ fn init_into_already_registered_name_fails_and_leaves_existing_vault_untouched()
             "init",
             "personal",
             "--recipient",
-            RECIPIENT_2,
+            RECIPIENT_2.as_str(),
             "--no-recovery-key",
         ],
         &FakePrompter::new(),
@@ -597,7 +605,7 @@ fn init_defaults_land_in_vault_config_and_global_config() {
     assert_eq!(file.method.default, "passphrase");
     assert_eq!(
         file.vault.format_version,
-        vaultconfig::CURRENT_FORMAT_VERSION
+        vaultconfig::CREATE_FORMAT_VERSION
     );
     assert_eq!(file.vault.name, "personal");
 
@@ -701,7 +709,7 @@ fn init_malformed_recipient_fails_before_creating_files() {
         &["--recipient", "not-a-valid-key"][..],
         &[
             "--recipient",
-            RECIPIENT_1,
+            RECIPIENT_1.as_str(),
             "--recipient",
             "AGE-SECRET-KEY-1QQQ",
         ],
@@ -744,17 +752,24 @@ fn init_repeated_recipient_writes_all() {
         "personal",
         &[
             "--recipient",
-            RECIPIENT_1,
+            RECIPIENT_1.as_str(),
             "--recipient",
-            RECIPIENT_2,
+            RECIPIENT_2.as_str(),
             "--recipient",
-            RECIPIENT_1,
+            RECIPIENT_1.as_str(),
         ],
     );
 
     let keys = recipient::load(&path.join(".age-recipients")).unwrap();
     assert_eq!(Some(&keys[0]), env.entry("personal").pubkey.as_ref());
-    assert_eq!(keys[1..], [RECIPIENT_1, RECIPIENT_2, RECIPIENT_1]);
+    assert_eq!(
+        keys[1..],
+        [
+            RECIPIENT_1.as_str(),
+            RECIPIENT_2.as_str(),
+            RECIPIENT_1.as_str()
+        ]
+    );
     let labels: Vec<String> = env
         .vault_config("personal")
         .recipients
@@ -902,10 +917,10 @@ fn init_mints_a_distinct_uuid_v4_per_vault() {
 }
 
 #[test]
-fn init_writes_format_version_three() {
+fn init_writes_format_version_four() {
     let env = Env::new();
     env.init("personal", &[]);
-    assert_eq!(env.vault_config("personal").vault.format_version, 3);
+    assert_eq!(env.vault_config("personal").vault.format_version, 4);
 }
 
 // init's help describes what has shipped: the identity it generates, an
@@ -965,7 +980,12 @@ fn vault_info_by_name_reports_expected_fields() {
     let env = Env::new();
     env.init(
         "personal",
-        &["--recipient", RECIPIENT_1, "--recipient", RECIPIENT_2],
+        &[
+            "--recipient",
+            RECIPIENT_1.as_str(),
+            "--recipient",
+            RECIPIENT_2.as_str(),
+        ],
     );
     env.init("work", &[]);
 
@@ -975,7 +995,7 @@ fn vault_info_by_name_reports_expected_fields() {
     assert_eq!(
         r.stdout,
         format!(
-            "name: personal\nid: {id}\ntype: git\nmethod: passphrase\nrecipients: 3\nremote: (none)\nstatus: clean\n"
+            "name: personal\nid: {id}\ntype: git\nmethod: passphrase\nrecipients: 3\nformat: 4 (post-quantum keys)\nremote: (none)\nstatus: clean\n"
         )
     );
 }
@@ -1079,7 +1099,7 @@ fn a_vault_from_before_this_change_is_refused_with_a_recreate_message() {
     let env = Env::new();
     let path = env.init("personal", &[]);
     let raw = std::fs::read_to_string(config_file(&path)).unwrap();
-    let v1 = raw.replacen("format_version = 3", "format_version = 1", 1);
+    let v1 = raw.replacen("format_version = 4", "format_version = 1", 1);
     assert_ne!(v1, raw);
     let v1: String = v1
         .lines()

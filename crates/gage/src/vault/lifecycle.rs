@@ -6,6 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::crypto::KeyKind;
 use crate::devicename;
 use crate::error::{ErrorKind, HasKind, Remedy};
 use crate::prompter::Prompter;
@@ -32,6 +33,11 @@ pub struct InitSpec {
     pub method: UnlockMethod,
     /// This device's name: labels its key, and names its identity file.
     pub device: String,
+    /// The kind of key the vault holds, and so its `format_version`
+    /// (ADR-0087). Frontends pass [`vaultconfig::CREATE_KEY_KIND`]; tests
+    /// may ask for a classic (v3) vault. This device's key is generated of
+    /// it, and `recipients` and `recovery_key` must be of it too.
+    pub key_kind: KeyKind,
     /// Further public keys, written after this device's own in the order
     /// given, as [`CreateSpec::recipients`] labels them.
     pub recipients: Vec<String>,
@@ -296,14 +302,14 @@ impl Vault {
         };
         // The target directory is the one thing not checked here: create
         // checks it after the key exists, and the rollback covers it.
-        create.validate_without_device_key()?;
+        create.validate_without_device_key(spec.key_kind)?;
 
         let pubkey = identityfile::create(
             dirs,
             &create.id,
             &create.name,
             &create.device,
-            crate::crypto::KeyKind::Classic,
+            spec.key_kind,
             prompter,
         )?;
         after_identity_created(&create.id);

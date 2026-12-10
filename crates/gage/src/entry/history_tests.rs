@@ -127,7 +127,7 @@ fn history_fails_rather_than_skipping_an_undecryptable_revision() {
     f.vault
         .add_recipient(
             "phone-1",
-            &newcomer.to_public().to_string(),
+            newcomer.to_public(),
             &f.identity(),
             &FakePrompter::new(),
         )

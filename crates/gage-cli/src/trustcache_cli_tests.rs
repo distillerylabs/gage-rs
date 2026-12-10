@@ -18,7 +18,7 @@ use crate::{BuildInfo, Io};
 const VAULT: &str = "personal";
 
 pub(crate) fn new_key() -> String {
-    gage::crypto::x25519::generate().to_public().to_string()
+    gage::testsupport::keypair(gage::storage::vaultconfig::CREATE_KEY_KIND).1
 }
 
 /// [`unlocks`], ready to answer the recipient-change question with

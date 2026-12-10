@@ -42,7 +42,12 @@ pub(super) struct Recover {
 
 impl Recover {
     pub(super) fn new() -> Recover {
-        Recover::build(|_, recovery| {
+        Recover::of_kind(vaultconfig::CREATE_KEY_KIND)
+    }
+
+    /// [`Recover::new`] for a vault of `kind`: v3 classic, v4 post-quantum.
+    pub(super) fn of_kind(kind: crate::crypto::KeyKind) -> Recover {
+        Recover::build(kind, |_, recovery| {
             vec![LabelledRecipient {
                 device: RECOVERY_DEVICE_LABEL.into(),
                 pubkey: recovery.pubkey.clone(),
@@ -52,13 +57,16 @@ impl Recover {
 
     /// The `--no-recovery-key` shape.
     pub(super) fn without_recovery_key() -> Recover {
-        let mut f = Recover::build(|_, _| Vec::new());
+        let mut f = Recover::build(vaultconfig::CREATE_KEY_KIND, |_, _| Vec::new());
         f.key = None;
         f
     }
 
     /// `extras` gets the owner's pubkey and the generated recovery key.
-    fn build(extras: impl FnOnce(&str, &RecoveryKey) -> Vec<LabelledRecipient>) -> Recover {
+    fn build(
+        kind: crate::crypto::KeyKind,
+        extras: impl FnOnce(&str, &RecoveryKey) -> Vec<LabelledRecipient>,
+    ) -> Recover {
         fast_scrypt();
         let root = tempfile::tempdir().unwrap();
         let dirs = Dirs {
@@ -68,16 +76,8 @@ impl Recover {
         };
         let remote = gittest::new_bare_remote();
         let id = vaultconfig::VaultId::new();
-        let owner_pubkey = identityfile::create(
-            &dirs,
-            &id,
-            NAME,
-            OWNER,
-            crate::crypto::KeyKind::Classic,
-            &unlocks(),
-        )
-        .unwrap();
-        let key = new_recovery_key(crate::crypto::KeyKind::Classic).unwrap();
+        let owner_pubkey = identityfile::create(&dirs, &id, NAME, OWNER, kind, &unlocks()).unwrap();
+        let key = new_recovery_key(kind).unwrap();
         let path = root.path().join("vault");
         let origin = remote.path().to_str().unwrap().to_string();
         let vault = Vault::create(
@@ -187,8 +187,7 @@ impl Recover {
 
     /// Whether `secret` opens every entry on disk.
     pub(super) fn decrypts_with(&self, secret: &str) -> bool {
-        let key: age::x25519::Identity = secret.trim().parse().unwrap();
-        let identity = Identity::for_tests(&key);
+        let identity = Identity::from_line_for_tests(secret.trim());
         let ids = self.vault.entry_ids().unwrap();
         assert!(!ids.is_empty(), "no entries, so this proves nothing");
         ids.iter()
@@ -198,7 +197,7 @@ impl Recover {
 
 /// A key belonging to nothing in particular.
 pub(super) fn fresh_pubkey() -> String {
-    new_recovery_key(crate::crypto::KeyKind::Classic)
+    new_recovery_key(vaultconfig::CREATE_KEY_KIND)
         .unwrap()
         .pubkey
 }
@@ -256,7 +255,7 @@ fn recovery_identity_refuses_a_device_key() {
     f.insert("first");
     // A device whose bare secret this test holds, admitted the ordinary
     // way, so every entry really is encrypted to it.
-    let desktop = new_recovery_key(crate::crypto::KeyKind::Classic).unwrap();
+    let desktop = new_recovery_key(vaultconfig::CREATE_KEY_KIND).unwrap();
     f.vault
         .add_recipient(
             "desktop-1",
@@ -287,7 +286,7 @@ fn recovery_identity_refuses_a_device_key() {
 #[test]
 fn recovery_identity_refuses_strangers_and_garbage() {
     let f = Recover::new();
-    let stranger = new_recovery_key(crate::crypto::KeyKind::Classic).unwrap();
+    let stranger = new_recovery_key(vaultconfig::CREATE_KEY_KIND).unwrap();
 
     let err = f
         .vault
@@ -361,7 +360,7 @@ fn recovery_identity_warns_like_unlock_when_the_page_lock_fails() {
 #[test]
 fn recovery_errors_never_quote_the_secret() {
     let f = Recover::new();
-    let stranger = new_recovery_key(crate::crypto::KeyKind::Classic).unwrap();
+    let stranger = new_recovery_key(vaultconfig::CREATE_KEY_KIND).unwrap();
     let mangled = format!("X{}", f.key().secret.as_str());
     let truncated = f.key().secret[..f.key().secret.len() - 1].to_string();
 
@@ -421,7 +420,7 @@ fn recover_device_swaps_the_list_in_one_commit() {
     f.insert("first");
     f.insert("second");
     let device = fresh_pubkey();
-    let next = new_recovery_key(crate::crypto::KeyKind::Classic).unwrap();
+    let next = new_recovery_key(vaultconfig::CREATE_KEY_KIND).unwrap();
     let (before, commits) = (f.head(), f.commits());
 
     let res = f
@@ -486,7 +485,7 @@ fn recover_device_swaps_the_list_in_one_commit() {
 fn recover_device_retires_the_used_key_for_future_writes() {
     let f = Recover::new();
     f.insert("first");
-    let next = new_recovery_key(crate::crypto::KeyKind::Classic).unwrap();
+    let next = new_recovery_key(vaultconfig::CREATE_KEY_KIND).unwrap();
     let used = f.key().secret.to_string();
 
     f.recover(
@@ -504,8 +503,7 @@ fn recover_device_retires_the_used_key_for_future_writes() {
     );
     // And what the vault writes afterwards.
     f.insert("written after the swap");
-    let old: age::x25519::Identity = used.parse().unwrap();
-    let old = Identity::for_tests(&old);
+    let old = Identity::from_line_for_tests(&used);
     for id in f.vault.entry_ids().unwrap() {
         assert!(
             f.vault.read_entry(id, &old).is_err(),
@@ -521,8 +519,8 @@ fn recover_device_lets_the_new_device_read() {
     let f = Recover::new();
     f.insert("first");
     f.insert("second");
-    let replacement = new_recovery_key(crate::crypto::KeyKind::Classic).unwrap();
-    let next = new_recovery_key(crate::crypto::KeyKind::Classic).unwrap();
+    let replacement = new_recovery_key(vaultconfig::CREATE_KEY_KIND).unwrap();
+    let next = new_recovery_key(vaultconfig::CREATE_KEY_KIND).unwrap();
 
     f.recover(
         &RecoverSpec {
@@ -807,6 +805,7 @@ fn apply_swap_refuses_leaving_nothing_to_encrypt_to() {
             remove: vec![OWNER.into()],
             ..RecipientSwap::default()
         },
+        KeyKind::of_recipient(&current[0].pubkey).unwrap(),
     )
     .unwrap_err();
 
@@ -1054,7 +1053,7 @@ fn rotate_recovery_key_swaps_in_one_commit() {
     let f = Recover::new();
     f.insert("first");
     f.insert("second");
-    let next = new_recovery_key(crate::crypto::KeyKind::Classic).unwrap();
+    let next = new_recovery_key(vaultconfig::CREATE_KEY_KIND).unwrap();
     let old = f.key().secret.to_string();
     let (before, commits) = (f.head(), f.commits());
 
@@ -1093,7 +1092,7 @@ fn rotate_recovery_key_swaps_in_one_commit() {
 fn rotate_recovery_key_creates_one_when_there_is_none() {
     let f = Recover::without_recovery_key();
     f.insert("first");
-    let next = new_recovery_key(crate::crypto::KeyKind::Classic).unwrap();
+    let next = new_recovery_key(vaultconfig::CREATE_KEY_KIND).unwrap();
 
     let res = f.rotate(&next.pubkey, &FakePrompter::new()).unwrap();
 
@@ -1422,4 +1421,61 @@ fn adding_the_first_recovery_key_reseals_without_rotating() {
     f.rotate(&fresh_pubkey(), &FakePrompter::new()).unwrap();
     let now = f.vault.vault_key(&f.unlock()).unwrap();
     assert!(now.continues(&before) && before.continues(&now));
+}
+
+// --- the vault's key kind (ADR-0087) ------------------------------------------
+
+fn is_wrong_kind(err: &RecoveryError, expected: crate::crypto::KeyKind) -> bool {
+    matches!(
+        err,
+        RecoveryError::Recipient(RecipientError::InvalidRecipient(crate::crypto::agekey::Error {
+            reason: crate::crypto::agekey::Reason::WrongKind { expected: e, .. },
+            ..
+        })) if *e == expected
+    )
+}
+
+// Rotate, recover's device key and recover's replacement recovery key each
+// take only the vault's kind, refusing before anything is written; and
+// each works with a key of that kind, on v3 and v4.
+#[test]
+fn every_recovery_verb_takes_only_the_vaults_kind() {
+    use crate::crypto::KeyKind;
+    use crate::trust::recipient::recipient_tests::other_kind;
+    for kind in [KeyKind::Classic, KeyKind::PostQuantum] {
+        let f = Recover::of_kind(kind);
+        f.insert("an entry");
+        let head = f.head();
+        let wrong = crate::testsupport::keypair(other_kind(kind)).1;
+        let right = || crate::testsupport::keypair(kind).1;
+
+        let err = f.rotate(&wrong, &unlocks()).unwrap_err();
+        assert!(is_wrong_kind(&err, kind), "rotate {kind}: {err:?}");
+        let err = f
+            .recover(&spec("laptop-2", &wrong), &unlocks())
+            .unwrap_err();
+        assert!(is_wrong_kind(&err, kind), "recover {kind}: {err:?}");
+        let mut swap = spec("laptop-2", &right());
+        swap.new_recovery_pubkey = Some(wrong.clone());
+        let err = f.recover(&swap, &unlocks()).unwrap_err();
+        assert!(is_wrong_kind(&err, kind), "swap {kind}: {err:?}");
+        assert_eq!(f.head(), head, "{kind}: a refusal wrote");
+
+        let next = new_recovery_key(kind).unwrap();
+        f.rotate(&next.pubkey, &unlocks()).unwrap();
+        assert!(f.recipients_file().contains(&next.pubkey), "{kind}");
+    }
+}
+
+#[test]
+fn recover_device_works_on_a_v3_vault() {
+    let f = Recover::of_kind(crate::crypto::KeyKind::Classic);
+    f.insert("an entry");
+    let device = crate::testsupport::keypair(crate::crypto::KeyKind::Classic).1;
+    let next = new_recovery_key(crate::crypto::KeyKind::Classic).unwrap();
+    let mut s = spec("laptop-2", &device);
+    s.new_recovery_pubkey = Some(next.pubkey.clone());
+    f.recover(&s, &unlocks()).unwrap();
+    assert!(f.decrypts_with(next.secret.as_str()));
+    assert_eq!(f.vault.key_kind().unwrap(), crate::crypto::KeyKind::Classic);
 }

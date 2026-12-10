@@ -24,6 +24,16 @@ vault on this machine. It prints this device's name and public key: the
 key is what you hand another device's `recipient add`. By default it also
 makes the vault's [recovery key](#the-recovery-key) and shows it once.
 
+A new vault uses **post-quantum keys** (format 4): the device key starts
+`age1pq1…`, and its private half and the recovery key start
+`AGE-SECRET-KEY-PQ-1…`. These are hybrid keys, ML-KEM-768 combined with
+X25519, so a recording of the vault can't be decrypted later by a quantum
+computer. A public key is about 1,960 characters, so copy it rather than
+retype it; the private keys stay short (77 characters). A vault made
+by an older `gage` holds classic keys (format 3) and keeps working as it
+did. To move one to post-quantum keys, see
+[Moving a vault to post-quantum keys](#moving-a-vault-to-post-quantum-keys).
+
 Before asking for anything, it refuses:
 
 - a name that's already registered (exit `1`, `conflict`);
@@ -77,7 +87,8 @@ is never committed or synced. The directory is `0700` and the file `0600`.
 On Unix, a file others can read is refused at unlock (exit `5`) until its
 mode is tightened ([ADR-0073](../decisions/0073-identity-file-mode.md)).
 The file is an ordinary passphrase-encrypted age-keygen key file, so the
-stock age tool can use it too (`age -d -i <device>.age ...`).
+stock age tool can use it too (`age -d -i <device>.age ...`). For a
+post-quantum key that takes age 1.3 or later (or rage 0.13 or later).
 
 The directory is named by the vault's id, not its name; a plaintext
 `vault-name.txt` beside the key says which vault it belongs to, for when
@@ -96,9 +107,11 @@ one, which is a narrower guarantee.
 - **`--recipient`** adds another recipient alongside this device's own key,
   for someone whose public key you already hold. It can be repeated; keys
   are written in the order given, after this device's, labelled
-  `recipient-2`, `recipient-3`, and so on. A recipient is any well-formed
-  `age1...` public key, including plugin recipients such as
-  `age1yubikey1...`; an identity (`AGE-SECRET-KEY-1...`) is refused.
+  `recipient-2`, `recipient-3`, and so on. A recipient must be a
+  post-quantum `age1pq1…` public key. A classic `age1…` key, a plugin
+  recipient such as `age1yubikey1…`, and a private key are refused
+  (exit `2`): one age file can't be encrypted to post-quantum and classic
+  keys together, and every entry is encrypted to every recipient.
 - **`--dir`**: without it, the vault is created at
   `$GAGE_DATA/vaults/<name>` (see [Configuration](configuration.md)).
 - **`--device`** names this device: the label on its recipient entry and
@@ -156,6 +169,88 @@ secret in the vault, so it needs storing with care: see
 
 `init` is one-shot only: it creates a vault rather than operating on one.
 
+## Moving a vault to post-quantum keys
+
+```
+gage vault import --from <old-vault> [--to <new-vault>]
+```
+
+A vault made by an older `gage` uses classic X25519 keys: `vault info`
+says ``format: 3 (classic keys; see `gage vault import`)``. Anyone who
+copies its ciphertext today, from the git remote, a backup or a stolen
+laptop, could decrypt it later with a large enough quantum computer. A vault's keys can't be changed in
+place, so moving to post-quantum keys means a new vault and an import:
+
+1. **Create the new vault**, on a device that can read the old one:
+   `gage init personal-pq --remote <new-remote-url>`. It gets post-quantum
+   keys and a new recovery key, which replaces the old vault's. Store it
+   the same way. Use a new remote, not the old vault's.
+2. **Import:** `gage vault import --from personal --to personal-pq`. It
+   asks for both vaults' passphrases and copies every entry into the new
+   vault in one commit, which it pushes. Without `--to`, the destination
+   is the current vault.
+3. **Enroll your other devices and people in the new vault**, with
+   `gage clone` and the usual [enrollment](enrollment.md) or
+   `recipient add`. Their old keys are classic and can't be added: each
+   device makes a new post-quantum key when it joins.
+4. **Check the new vault**, then **retire the old one**: on each device,
+   `gage vault remove personal`, then `gage vault set-default personal-pq`
+   if the old vault was the default. `vault remove` only forgets the vault
+   on this machine; delete the old remote yourself (see below).
+
+What import keeps and what it doesn't:
+
+- Each entry keeps its title, description, value, fields, and its
+  `created`, `updated` and `updated_by` dates.
+- Each entry gets a new id, so a script that addresses entries by id needs
+  the new ones. Titles carry over unchanged.
+- Entry history isn't copied. The old vault keeps its history until you
+  delete it.
+- The old vault isn't changed at all, so you can check the new one against
+  it before retiring it.
+
+Import refuses, before asking for any passphrase:
+
+- an old vault that isn't format 3, a new vault that isn't format 4, or
+  the same vault twice (exit `2`);
+
+and, once both vaults are unlocked:
+
+- a new vault that already holds entries (exit `1`). Import copies a whole
+  vault into an empty one and never merges. To start again, re-create the
+  new vault with `gage init`.
+
+If anything fails part way, including a source entry that can't be read,
+the new vault is put back as it was and nothing is committed. A push that
+fails leaves the commit in place and says so, as any other write does;
+`gage sync` publishes it later. The new vault's recipient list goes
+through the usual
+[recipient-change confirmation](identities-and-recipients.md#the-recipient-change-confirmation)
+before anything is encrypted to it.
+
+**What import can't protect.** The old vault's ciphertext is still
+classic. Every copy of it, on its remote, in its git history, in backups
+and in other people's clones, stays open to anyone who recorded it and
+later has a quantum computer. Import can't reach those copies. So:
+
+- **Rotate the secrets that matter**: change the passwords and tokens
+  themselves and store the new values in the new vault. A secret that has
+  changed since the old vault was recorded is worth nothing to whoever
+  recorded it.
+- **Delete the old remote** where you can, and the old clones once every
+  device has moved. That doesn't help against a copy already made, but it
+  stops new ones being made.
+
+Post-quantum keys are larger. Every entry carries about 1.5 KB per
+recipient, so a vault with many recipients grows, and commands that
+re-encrypt every entry (`recipient add`, `recipient remove`,
+`recovery rotate`) take longer than before.
+
+An older `gage` can't open a format 4 vault: it stops with "upgrade gage"
+and changes nothing. Upgrade `gage` on every device that will use the new
+vault before you enroll it. This version still reads and writes format 3
+vaults, so each device can move when it's ready.
+
 ## Cloning an existing vault
 
 ```
@@ -201,7 +296,9 @@ gage vault info [<name>]
 marked `*`.
 
 `vault info` shows a vault's name, id, type, default method, recipient
-count, and (for the `git` type) its remote and clean/dirty status. With no
+count, format, and (for the `git` type) its remote and clean/dirty status.
+A format 3 vault holds classic keys; `gage vault import` moves its entries
+into a new format 4 (post-quantum) vault. With no
 name it reports on the default vault.
 
 ```
@@ -211,6 +308,7 @@ id: 208a0837-10f0-4024-b564-ffadc204c69f
 type: git
 method: passphrase
 recipients: 1
+format: 4 (post-quantum keys)
 remote: (none)
 status: clean
 ```
@@ -230,13 +328,18 @@ The committed `.gage/config.toml` is plaintext that anyone who can push to
 the vault can edit, so `gage` checks it before using anything in it. These
 all exit `1` (`conflict`), and nothing is reported from the file:
 
-- **An unrecognized `format_version`.** A vault written by a newer `gage`
-  asks you to upgrade `gage`. A vault written by an older one (or with no
+- **An unrecognized `format_version`.** This `gage` reads formats 3
+  (classic keys) and 4 (post-quantum keys). A vault written by a newer
+  `gage` asks you to upgrade `gage`. A vault written by an older one (or with no
   `format_version`) asks you to re-create it. Format 2 added the vault id,
   and there is no id to invent for a vault that never had one. Format 3
   added the vault's MAC key and a tag on every entry, and an older entry
   has no tag to check, so a format 2 vault is refused, not upgraded in
   place. `clone` refuses it the same way and leaves nothing registered.
+- **A recipient key of the wrong kind.** A format 4 vault holds only
+  post-quantum keys, and a format 3 vault only classic ones. A key of the
+  other kind in `.gage/config.toml`, however it got there (a merge, a hand
+  edit), is refused rather than encrypted to.
 - **An id or a recipient's device name that isn't safe.** Both become file
   names on this machine, so one that could escape its directory
   (`../../etc/x`, `/etc/passwd`, a separator) is refused, never cleaned up.

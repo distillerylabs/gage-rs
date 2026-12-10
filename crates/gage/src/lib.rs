@@ -73,4 +73,8 @@ mod format_v3_bytes_tests;
 #[cfg(test)]
 mod format_v3_tests;
 #[cfg(test)]
+mod format_v4_bytes_tests;
+#[cfg(test)]
+mod format_v4_tests;
+#[cfg(test)]
 mod session_tests;

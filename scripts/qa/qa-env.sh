@@ -416,7 +416,7 @@ join_by_key() {
     expect_exit 0
     g "$who" -i "$(lines "$(pw "$who")" "$(pw "$who")")" -- identity add --device "$who-laptop" -u "$v"
     expect_exit 0
-    key="$(grep -oE 'age1[0-9a-z]{58}' <<<"$OUT$ERR" | head -1)"
+    key="$(grep -oE 'age1[0-9a-z]{58,}' <<<"$OUT$ERR" | head -1)"
     JOINED_KEY="$key"
     g "$admin" -i "$(unlock "$admin")" -- recipient add "$key" --device "$who-laptop" -u "$v" "$@"
     expect_exit 0
