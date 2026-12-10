@@ -15,8 +15,8 @@ put alice Real real-value
 put alice Other other-value
 V="$(vault_dir alice team)"
 
-step "a new vault is format 3 with a tracked, unmergeable key file"
-expect_true "format_version = 3" grep -q '^format_version = 3$' "$V/.gage/config.toml"
+step "a new vault is format 4 with a tracked, unmergeable key file"
+expect_true "format_version = 4" grep -q '^format_version = 4$' "$V/.gage/config.toml"
 expect_true ".gage/vault-key.age is tracked" git -C "$V" ls-files --error-unmatch .gage/vault-key.age
 expect_true ".gitattributes marks it -merge" grep -qxF '.gage/vault-key.age -merge' "$V/.gitattributes"
 
@@ -219,7 +219,7 @@ expect_no_out 'v2'
 expect_true "no vault directory was left" bash -c "! ls '$(persona_home carol)'/data/gage/vaults/* >/dev/null 2>&1"
 
 step "a vault downgraded to format_version = 2 is refused"
-sed 's/^format_version = 3$/format_version = 2/' "$V/.gage/config.toml" >"$QA_S/config.v2" &&
+sed -E 's/^format_version = [0-9]+$/format_version = 2/' "$V/.gage/config.toml" >"$QA_S/config.v2" &&
     cp "$QA_S/config.v2" "$V/.gage/config.toml"
 g alice -i "$(unlock alice)" -- show Real
 expect_exit 1

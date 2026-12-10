@@ -90,6 +90,13 @@ is undone, leaving no vault and no identity it made. The exception is a failure
 to save the registration at the very end, which keeps what was made. On later
 launches, use `Vault.open(roots:name:)`.
 
+A new vault uses post-quantum keys: the device key starts `age1pq1` and the
+recovery key `AGE-SECRET-KEY-PQ-1`. `vault.info().formatVersion` says which
+kind a vault holds: 4 for post-quantum, 3 for the classic keys of a vault
+made by an older gage. The app reads and writes both; moving a vault from 3
+to 4 is done on a computer, with `gage vault import`
+([ADR-0087](../../doc/decisions/0087-format-v4-post-quantum-recipients.md)).
+
 `withRecoveryKey: false` leaves this device's identity file as the only way
 into the vault: if it is lost, and nobody else is a recipient, the secrets are
 gone.

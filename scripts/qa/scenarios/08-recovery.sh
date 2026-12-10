@@ -14,8 +14,8 @@ gtty alice "$(dialogue 'Choose a passphrase' "$(pw alice)" 'Confirm passphrase' 
     -e "QA_RK_SAVE=$RK" -- init team --device alice-laptop --remote "$R"
 expect_exit 0
 expect_out 'only time it will be shown'
-expect_out 'AGE-SECRET-KEY-1'
-expect_true "the harness copied the key off the screen" grep -q '^AGE-SECRET-KEY-1' "$RK"
+expect_out 'AGE-SECRET-KEY-PQ-1'
+expect_true "the harness copied the key off the screen" grep -q '^AGE-SECRET-KEY-PQ-1' "$RK"
 if [[ "$CODE" == skip ]]; then
     # No expect: fall back to a file, so the rest still runs.
     rm -rf "$(persona_home alice)" "$R"
@@ -51,7 +51,7 @@ g alice -- recipient list
 OLD_PUB="$(awk '/^recovery-paper-key/ {print $2}' <<<"$OUT")"
 g alice -i "$(unlock alice)" -- recovery rotate --recovery-key-out "$QA_S/alice-rotated.rk"
 expect_exit 0
-expect_true "the rotated key was written" grep -q '^AGE-SECRET-KEY-1' "$QA_S/alice-rotated.rk"
+expect_true "the rotated key was written" grep -q '^AGE-SECRET-KEY-PQ-1' "$QA_S/alice-rotated.rk"
 g alice -- recipient list
 expect_no_out "$OLD_PUB"
 g alice -i "$(cat "$RK")" -- recovery verify

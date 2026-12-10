@@ -27,7 +27,7 @@ path = "/home/you/.local/share/gage/vaults/personal"
 id = "208a0837-10f0-4024-b564-ffadc204c69f"   # the vault's own id, from its committed config
 type = "git"
 device = "laptop-1"       # this device's name in that vault
-pubkey = "age1futpye..."  # the public key this device holds for it
+pubkey = "age1pq1futpye…"  # the public key this device holds for it
 method = "passphrase"     # how THIS device unlocks it
 
 [vaults.personal.git]
@@ -38,7 +38,7 @@ path = "/home/you/.local/share/gage/vaults/work"
 id = "b41c9f02-7d55-4a18-9a30-6f2c8e1b7d44"
 type = "git"
 device = "laptop-1"
-pubkey = "age1qz8x2..."
+pubkey = "age1pq1qz8x2…"
 method = "passphrase"
 ```
 
@@ -128,7 +128,7 @@ are `0644`.
 name = "personal"
 id = "208a0837-10f0-4024-b564-ffadc204c69f"
 type = "git"
-format_version = 3
+format_version = 4
 created = "2026-10-12"
 
 [method]
@@ -136,10 +136,13 @@ default = "passphrase"
 
 [[recipients]]
 device = "laptop-1"
-pubkey = "age18srydkf39n9sx40xtut6ry89fs22zetfng7gxqjdkkz0asjv9qnsjppaqj"
+pubkey = "age1pq1qunntzt50hcvy3wfp9dxhwsqmenugyg6nx0p50jcscl28gn…"
 ```
 
-`created` is the UTC date the vault was made. `[method].default` is a
+`format_version` says which kind of key the vault holds: `4` for
+post-quantum keys (every vault `init` makes now), `3` for the classic keys
+of a vault made by an older `gage`. A recipient's `pubkey` must be of that
+kind. `created` is the UTC date the vault was made. `[method].default` is a
 *suggestion* for devices joining later, not a constraint: each device's
 actual method is the local-only `method` in your global config, and is
 never committed. A recipient carries only a device label and a public key;
@@ -148,7 +151,8 @@ it.
 
 `.age-recipients` stays flat at the vault root, one key per line with
 nothing else, so the stock `age` CLI can use it directly
-(`age -R .age-recipients -e file`). `.gitattributes` marks both
+(`age -R .age-recipients -e file`; for a format 4 vault, age 1.3 or rage
+0.13 or later). `.gitattributes` marks both
 recipient-defining files unmergeable, so two devices that each change the
 recipient list produce a conflict for a human to resolve rather than a
 silent union of two lists neither of them reviewed. It deliberately does

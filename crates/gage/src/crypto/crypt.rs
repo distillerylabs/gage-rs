@@ -134,14 +134,18 @@ pub enum Error {
         "a passphrase recipient must be a file's only recipient (asked to combine it with {others} other recipient(s))"
     )]
     MixedScryptRecipient { others: usize },
-    /// Not an age recipient this build can encrypt to: malformed, a secret
-    /// key, or a plugin recipient (legal in `.age-recipients`, but a plugin
-    /// method is a later milestone's, not something to fake).
+    /// Not an age recipient this build can encrypt to: malformed, or a
+    /// plugin recipient (legal in `.age-recipients`, but a plugin method
+    /// is a later milestone's, not something to fake).
     #[error("{recipient:?} is not a usable age recipient: {reason}")]
     InvalidRecipient {
         recipient: String,
         reason: &'static str,
     },
+    /// A secret key where a recipient belongs. Its own variant so the key
+    /// is never kept or shown (#275).
+    #[error("that key is not a usable age recipient: it is a secret key")]
+    SecretKeyAsRecipient,
     /// The identity offered isn't among the file's recipients: distinct
     /// from a damaged file, because the two mean very different things to
     /// a user (clone leans on exactly this).
@@ -165,6 +169,7 @@ impl HasKind for Error {
             Error::NoRecipients
             | Error::MixedScryptRecipient { .. }
             | Error::InvalidRecipient { .. }
+            | Error::SecretKeyAsRecipient
             | Error::MixedKeyKinds => ErrorKind::Usage,
             Error::NotARecipient => ErrorKind::LockedOrAuth,
             Error::CorruptCiphertext(_) => ErrorKind::Conflict,
@@ -213,6 +218,9 @@ impl Recipient {
     /// Parses a public key: `age1pq1…` as post-quantum, any other `age1…`
     /// as X25519.
     pub fn parse(s: &str) -> Result<Recipient, Error> {
+        if crate::crypto::agekey::contains_secret_key(s) {
+            return Err(Error::SecretKeyAsRecipient);
+        }
         let invalid = |reason| Error::InvalidRecipient {
             recipient: s.to_string(),
             reason,
@@ -533,8 +541,6 @@ mod tests {
             "not-an-age-key",
             // Legal in .age-recipients, not encryptable by this build.
             "age1yubikey1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0s9hkmc0",
-            // A private key is not a recipient.
-            "AGE-SECRET-KEY-1QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ",
         ] {
             let err = Recipient::parse(s).unwrap_err();
             assert!(
@@ -542,6 +548,26 @@ mod tests {
                 "{s:?}: {err}"
             );
             assert_eq!(err.kind(), ErrorKind::Usage);
+        }
+    }
+
+    // A secret key of either kind is not a recipient, and the error
+    // neither keeps nor shows it (#275).
+    #[test]
+    fn parse_recipient_refuses_a_secret_key_without_showing_it() {
+        use age::secrecy::ExposeSecret;
+        for key in [
+            crate::crypto::x25519::generate().to_string(),
+            crate::crypto::pq::generate().to_string(),
+        ] {
+            let key = key.expose_secret();
+            let err = Recipient::parse(key).unwrap_err();
+            assert!(matches!(err, Error::SecretKeyAsRecipient), "{err:?}");
+            assert_eq!(err.kind(), ErrorKind::Usage);
+            let data = &key[key.rfind('1').unwrap() + 1..];
+            for shown in [err.to_string(), format!("{err:?}")] {
+                assert!(!shown.contains(&data[..12]), "{shown}");
+            }
         }
     }
 

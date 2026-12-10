@@ -11,7 +11,7 @@ new_vault alice personal "$(bare_remote personal)"
 new_vault alice team "$RT"
 g bob -- clone "$RT" --device bob-laptop
 g bob -i "$(lines "$(pw bob)" "$(pw bob)")" -- identity add --device bob-laptop
-BOB_KEY="$(grep -oE 'age1[0-9a-z]{58}' <<<"$OUT$ERR" | head -1)"
+BOB_KEY="$(grep -oE 'age1[0-9a-z]{58,}' <<<"$OUT$ERR" | head -1)"
 g alice -i "$(unlock alice)" -- recipient add "$BOB_KEY" --device bob-laptop -u team
 expect_exit 0
 put alice "Wifi" wifi-pass -u personal --field ssid=home
