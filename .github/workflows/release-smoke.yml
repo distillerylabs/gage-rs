@@ -61,7 +61,7 @@ jobs:
 
           mkdir unpacked
           case "$archive" in
-            *.zip) unzip -q "$archive" -d unpacked ;;
+            *.zip) powershell -NoProfile -Command "Expand-Archive -LiteralPath '$archive' -DestinationPath unpacked" ;;
             *) tar -xJf "$archive" -C unpacked ;;
           esac
           bin="$(find unpacked -type f \( -name gage -o -name gage.exe \) | head -n 1)"
