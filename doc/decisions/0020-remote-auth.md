@@ -23,7 +23,9 @@
   gage sets `RemoteRedirect::None` on Windows (`gitrepo::REDIRECTS`); Unix
   keeps `Initial`. A same-host redirect is still followed. `clone`'s branch
   listing connects through an anonymous remote on a scratch repository with
-  the same redirect policy on every platform.
+  the same redirect policy on every platform. libgit2 2.0's WinHTTP
+  transport handles redirects and credentials exactly as 1.9's did, so the
+  workaround stays.
 
 ## Consequences
 

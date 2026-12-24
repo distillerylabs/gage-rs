@@ -166,8 +166,8 @@ fn name_paths(paths: &[String]) -> String {
 /// (ADR-0016, ADR-0018). Idempotent and cheap after the
 /// first call.
 ///
-/// libgit2 reads the user's global config (and the system's, and XDG's,
-/// and ProgramData's) and honors `url.<base>.insteadOf` from it, so
+/// libgit2 reads the user's global config (and the system's, and XDG's)
+/// and honors `url.<base>.insteadOf` from it, so
 /// without this a user's config could redirect a vault's push. An empty
 /// search path at every level hides them all. gage opens repositories with
 /// `Repository::open`, never "from env", so `GIT_CONFIG_*` are never read
@@ -186,7 +186,6 @@ pub fn isolate() {
                 git2::ConfigLevel::System,
                 git2::ConfigLevel::XDG,
                 git2::ConfigLevel::Global,
-                git2::ConfigLevel::ProgramData,
             ]
             .into_iter()
             .try_for_each(|level| git2::opts::set_search_path(level, ""))
@@ -276,11 +275,10 @@ pub(crate) fn restrict_entries(_dir: &Path) -> Result<(), Error> {
 /// [`INITIAL_BRANCH`], as gage. Returns the commit's id.
 pub fn init_and_commit(dir: &Path, message: &str) -> Result<String, Error> {
     isolate();
-    let repo = git2::Repository::init_opts(
-        dir,
-        git2::RepositoryInitOptions::new().initial_head(INITIAL_BRANCH),
-    )
-    .map_err(fail("initializing", dir))?;
+    let repo = git2::RepositoryInitOptions::new()
+        .initial_head(INITIAL_BRANCH)
+        .and_then(|opts| git2::Repository::init_opts(dir, opts))
+        .map_err(fail("initializing", dir))?;
     configure_checkout(&repo, dir)?;
     let mut index = repo.index().map_err(fail("opening the index of", dir))?;
     index
@@ -390,17 +388,24 @@ pub fn has_remote(dir: &Path) -> Result<bool, Error> {
     Ok(origin_url(&repo, dir)?.is_some())
 }
 
+/// What every status call asks for. `update_index(false)` because libgit2
+/// 2.0 otherwise writes refreshed stat data to the index, and gage reads
+/// status without the vault lock.
+fn status_options() -> git2::StatusOptions {
+    let mut opts = git2::StatusOptions::new();
+    opts.include_untracked(true)
+        .recurse_untracked_dirs(true)
+        .include_ignored(false)
+        .update_index(false);
+    opts
+}
+
 /// Whether the working tree has no staged, unstaged or untracked changes.
 /// Untracked files count: "clean" has to imply "everything was committed".
 pub fn is_clean(dir: &Path) -> Result<bool, Error> {
     let repo = open(dir)?;
     let statuses = repo
-        .statuses(Some(
-            git2::StatusOptions::new()
-                .include_untracked(true)
-                .recurse_untracked_dirs(true)
-                .include_ignored(false),
-        ))
+        .statuses(Some(&mut status_options()))
         .map_err(fail("reading the status of", dir))?;
     Ok(statuses.is_empty())
 }
@@ -418,12 +423,7 @@ pub fn dirty_paths(dir: &Path) -> Result<Vec<String>, Error> {
 /// Every changed path and whether it is untracked, sorted by path.
 fn status_paths(repo: &git2::Repository, dir: &Path) -> Result<Vec<(String, bool)>, Error> {
     let statuses = repo
-        .statuses(Some(
-            git2::StatusOptions::new()
-                .include_untracked(true)
-                .recurse_untracked_dirs(true)
-                .include_ignored(false),
-        ))
+        .statuses(Some(&mut status_options()))
         .map_err(fail("reading the status of", dir))?;
     let mut paths: Vec<(String, bool)> = statuses
         .iter()
@@ -777,7 +777,7 @@ mod tests {
             .fetch_refspecs()
             .unwrap()
             .iter()
-            .map(|s| s.unwrap().unwrap().to_string())
+            .map(|s| s.unwrap().to_string())
             .collect();
         assert_eq!(refspecs, ["+refs/heads/*:refs/remotes/origin/*"]);
     }

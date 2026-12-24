@@ -54,6 +54,45 @@ fn dirty_paths_lists_modified_and_untracked_files_sorted() {
     assert_eq!(dirty_paths(dir.path()).unwrap(), ["b.txt", "entries/a.age"]);
 }
 
+// Reads take no vault lock, so status must not write the index, which
+// libgit2 2.0 does by default when an entry's stat data is stale: it would
+// race a writer that holds the lock.
+#[test]
+fn status_never_writes_the_index() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "entries/a.age", "a");
+    init_and_commit(dir.path(), "seed").unwrap();
+    // Same content, another mtime: what a backup restore or a copy leaves.
+    std::fs::File::options()
+        .write(true)
+        .open(dir.path().join("entries/a.age"))
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000))
+        .unwrap();
+    let index = dir.path().join(".git").join("index");
+    let before = std::fs::read(&index).unwrap();
+
+    assert!(is_clean(dir.path()).unwrap());
+    assert!(
+        std::fs::read(&index).unwrap() == before,
+        "is_clean wrote the index"
+    );
+    assert!(dirty_paths(dir.path()).unwrap().is_empty());
+    assert!(
+        std::fs::read(&index).unwrap() == before,
+        "dirty_paths wrote the index"
+    );
+
+    // The stat data really was stale: a status that may refresh does.
+    let repo = git2::Repository::open(dir.path()).unwrap();
+    repo.statuses(Some(git2::StatusOptions::new().update_index(true)))
+        .unwrap();
+    assert!(
+        std::fs::read(&index).unwrap() != before,
+        "nothing to refresh, so the assertions above prove nothing"
+    );
+}
+
 // A merge
 // stages the whole tree, so without this guard a human's half-finished
 // edit was swept into "gage: merge origin" and pushed everywhere.

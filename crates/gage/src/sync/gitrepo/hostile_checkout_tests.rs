@@ -124,11 +124,10 @@ fn merge_does_not_write_through_a_committed_symlink() {
     // committed in a clean tree.
     let dir = tempfile::tempdir().unwrap();
     {
-        let repo = git2::Repository::init_opts(
-            dir.path(),
-            git2::RepositoryInitOptions::new().initial_head(INITIAL_BRANCH),
-        )
-        .unwrap();
+        let repo = git2::RepositoryInitOptions::new()
+            .initial_head(INITIAL_BRANCH)
+            .and_then(|opts| git2::Repository::init_opts(dir.path(), opts))
+            .unwrap();
         repo.config()
             .unwrap()
             .set_bool("core.symlinks", true)
