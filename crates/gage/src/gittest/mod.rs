@@ -38,18 +38,16 @@ pub fn new_bare_remote() -> BareRemote {
     gitrepo::isolate();
     let dir = tempfile::tempdir().expect("gittest: creating temp dir");
     let path = dir.path().join("remote.git");
-    git2::Repository::init_opts(
-        &path,
-        git2::RepositoryInitOptions::new()
-            .bare(true)
-            .initial_head("main"),
-    )
-    .unwrap_or_else(|e| {
-        panic!(
-            "gittest: initializing bare remote at {}: {e}",
-            path.display()
-        )
-    });
+    git2::RepositoryInitOptions::new()
+        .bare(true)
+        .initial_head("main")
+        .and_then(|opts| git2::Repository::init_opts(&path, opts))
+        .unwrap_or_else(|e| {
+            panic!(
+                "gittest: initializing bare remote at {}: {e}",
+                path.display()
+            )
+        });
     BareRemote { _dir: dir, path }
 }
 

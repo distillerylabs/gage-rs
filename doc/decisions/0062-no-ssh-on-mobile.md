@@ -34,11 +34,10 @@ answers; `Cred::ssh_key_from_agent` is never reached on mobile.
 
 - A mobile app joins a vault by its HTTPS URL and a token, the path
   [ADR-0020](0020-remote-auth.md) already makes the supported one.
-- **OpenSSL stays linked on iOS.** git2 itself depends on `openssl-sys` on
-  every Unix but macOS, and libgit2 on iOS uses Secure Transport for TLS,
-  so the OpenSSL objects are dead weight git2 still names. Removing them
-  means patching git2, which is out of scope. Measured on Apple silicon,
-  release, against the spike's numbers:
+- **OpenSSL stays linked on iOS**, for HTTPS: since git2 0.22 it is
+  libgit2's TLS there ([ADR-0014](0014-git-crate.md)). Dropping `ssh` was
+  measured under git2 0.21, when libgit2 still used Secure Transport, on
+  Apple silicon, release, against the spike's numbers:
 
   | | Spike (with `ssh`) | Without `ssh` |
   |---|---|---|

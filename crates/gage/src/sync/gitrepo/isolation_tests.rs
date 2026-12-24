@@ -18,7 +18,8 @@ fn slashed(p: &Path) -> String {
 
 /// The child side. Runs with HOME, USERPROFILE, XDG_CONFIG_HOME and APPDATA
 /// pointing at a directory whose global config rewrites `real` to `decoy`
-/// and turns on `core.autocrlf`.
+/// and turns on `core.autocrlf`, and PROGRAMDATA at one with a config of its
+/// own.
 #[test]
 #[allow(clippy::disallowed_macros)]
 fn hostile_git_config_trampoline() {
@@ -40,6 +41,12 @@ fn hostile_git_config_trampoline() {
         real_url
     );
     assert!(config.get_bool("core.autocrlf").unwrap());
+    // `isolate` has no way to clear Windows' ProgramData config, so libgit2
+    // must not read it even before `isolate` runs.
+    assert!(
+        config.get_string("gage.fromprogramdata").is_err(),
+        "libgit2 reads %PROGRAMDATA%\\Git\\config again"
+    );
     let raw = home.join("raw");
     let repo = git2::Repository::init(&raw).unwrap();
     repo.remote("origin", &real_url).unwrap();
@@ -53,13 +60,11 @@ fn hostile_git_config_trampoline() {
     // From here on everything goes through gage. The real remote holds a
     // file with LF line endings; the decoy holds something else entirely.
     for (path, file) in [(&real, "real.txt"), (&decoy, "decoy.txt")] {
-        git2::Repository::init_opts(
-            path,
-            git2::RepositoryInitOptions::new()
-                .bare(true)
-                .initial_head("main"),
-        )
-        .unwrap();
+        git2::RepositoryInitOptions::new()
+            .bare(true)
+            .initial_head("main")
+            .and_then(|opts| git2::Repository::init_opts(path, opts))
+            .unwrap();
         let seed = home.join(format!("seed-{file}"));
         std::fs::create_dir(&seed).unwrap();
         std::fs::write(seed.join(file), "one\ntwo\n").unwrap();
@@ -117,6 +122,14 @@ fn hostile_git_config_is_ignored() {
         std::fs::write(dir.join(name), &gitconfig).unwrap();
     }
 
+    let program_data = home.path().join("ProgramData");
+    std::fs::create_dir_all(program_data.join("Git")).unwrap();
+    std::fs::write(
+        program_data.join("Git").join("config"),
+        "[gage]\n\tfromProgramData = yes\n",
+    )
+    .unwrap();
+
     let out = Command::new(std::env::current_exe().unwrap())
         .args([
             "sync::gitrepo::isolation_tests::hostile_git_config_trampoline",
@@ -129,6 +142,7 @@ fn hostile_git_config_is_ignored() {
         .env("USERPROFILE", home.path())
         .env("XDG_CONFIG_HOME", home.path().join(".config"))
         .env("APPDATA", home.path().join("AppData"))
+        .env("PROGRAMDATA", &program_data)
         .env_remove("GIT_CONFIG_GLOBAL")
         .env_remove("GIT_CONFIG_SYSTEM")
         .env_remove("GIT_CONFIG_NOSYSTEM")
@@ -147,7 +161,6 @@ fn isolation_empties_every_config_search_path() {
         git2::ConfigLevel::System,
         git2::ConfigLevel::XDG,
         git2::ConfigLevel::Global,
-        git2::ConfigLevel::ProgramData,
     ] {
         #[allow(unsafe_code)]
         // SAFETY: reads a process-global libgit2 option that only

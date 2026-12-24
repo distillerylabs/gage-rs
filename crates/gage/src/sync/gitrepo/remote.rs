@@ -182,11 +182,10 @@ pub fn clone(url: &str, dir: &Path, opts: &RemoteOptions) -> Result<(), Error> {
     // any checkout: a hostile symlink blob is then materialized as a regular
     // file, never a traversable symlink (ADR-0064). The merge writer's own
     // no-follow guard is the counterpart for later pulls.
-    let repo = git2::Repository::init_opts(
-        dir,
-        git2::RepositoryInitOptions::new().initial_head(&branch),
-    )
-    .map_err(classify)?;
+    let repo = git2::RepositoryInitOptions::new()
+        .initial_head(&branch)
+        .and_then(|opts| git2::Repository::init_opts(dir, opts))
+        .map_err(classify)?;
     super::configure_checkout(&repo, dir)?;
 
     let mut remote = repo.remote(ORIGIN, url).map_err(classify)?;
