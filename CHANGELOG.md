@@ -7,6 +7,13 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html) as
 
 ## [Unreleased]
 
+### Changed
+
+- git2 0.22 and libgit2 2.0, clearing RUSTSEC-2026-0706. On macOS, HTTPS
+  remotes now go through OpenSSL instead of Secure Transport, and
+  certificates are still checked against the system trust store. On Linux
+  and macOS, a server that offers nothing newer than TLS 1.1 is refused.
+
 ## [0.4.0](https://github.com/distillerylabs/gage-rs/compare/v0.3.1...v0.4.0) - 2026-12-10
 
 ### Other

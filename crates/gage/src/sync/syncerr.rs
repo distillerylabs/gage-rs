@@ -10,9 +10,9 @@
 //! in it. A frontend's fake `RemoteSyncer` builds these directly, without
 //! touching git2.
 //!
-//! # What libgit2 1.9 actually returns
+//! # What libgit2 2.0 actually returns
 //!
-//! Observed on libgit2 1.9.7 (git2 0.21), by the tests in this module and
+//! Observed on libgit2 2.0.0 (git2 0.22), by the tests in this module and
 //! in `gitrepo`, each triggering the case for real:
 //!
 //! | Case | Class | ErrorKind | Bucket |
