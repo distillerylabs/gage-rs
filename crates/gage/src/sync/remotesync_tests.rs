@@ -15,10 +15,12 @@ use super::*;
 use crate::crypto::identity::Identity;
 use crate::entry::{NewEntry, WriteError};
 use crate::error::{ErrorKind, HasKind, Remedy};
-use crate::gittest::{self, BareRemote, Device};
+use crate::gittest::{self, Answer, BareRemote, Device, HttpRecorder};
 use crate::prompter::{FakePrompter, Warning};
 use crate::storage::config::{self, Global, VaultEntry};
-use crate::sync::syncerr;
+use crate::storage::vaultconfig::VaultId;
+use crate::storage::xdgpaths::Dirs;
+use crate::sync::{remoteauth, syncerr};
 use crate::testsupport::fast_scrypt;
 use crate::vault::CreateSpec;
 use crate::{storage::identityfile, storage::paths, storage::vaultconfig, storage::vaultlock};
@@ -1118,4 +1120,133 @@ fn a_refused_write_does_not_push() {
         .unwrap_err();
     assert!(matches!(err, WriteError::DuplicateTitle { .. }), "{err}");
     assert_eq!(counting.pushes.load(Ordering::SeqCst), 1);
+}
+
+// --- a vault's own token on the wire (ADR-0088) -------------------------------
+
+const RECORDER_HOST: &str = "127.0.0.1";
+const HOST_TOKEN: &str = "tok_the_hosts";
+
+/// `s`'s vault, as registered on a machine whose directories are `dirs`,
+/// with its origin at `recorder`.
+fn pointed_at(s: &SyncVault, dirs: &Dirs, recorder: &HttpRecorder) -> Vault {
+    gitrepo::set_remote(&s.vault.path, &recorder.url("me/vault.git")).unwrap();
+    let entry = VaultEntry {
+        path: s.vault.path.clone(),
+        id: Some(s.vault.id.clone()),
+        ..Default::default()
+    };
+    Vault::from_registration(dirs, &s.vault.name, &entry).unwrap()
+}
+
+/// What a fetch and then a push of `vault` fail with.
+fn fetch_and_push(vault: &Vault) -> [gitrepo::Error; 2] {
+    let deadline = || Instant::now() + REMOTE_OP_TIMEOUT;
+    [
+        vault.syncer().fetch(deadline()).unwrap_err(),
+        vault.syncer().push(deadline()).unwrap_err(),
+    ]
+}
+
+/// Asserts `recorder` saw exactly one fetch's and one push's worth of
+/// `token`, and nothing else's.
+fn assert_only_sent(recorder: &HttpRecorder, token: &str) {
+    let want = gittest::basic("gage", token);
+    assert_eq!(recorder.authorizations(), [want.clone(), want]);
+    for service in ["git-upload-pack", "git-receive-pack"] {
+        assert!(
+            recorder
+                .requests()
+                .iter()
+                .any(|r| r.target.contains(service) && r.authorization.is_some()),
+            "{service} never saw the token"
+        );
+    }
+}
+
+// The port isn't part of the key, so two recorders are two repositories on
+// one host.
+#[test]
+fn two_vaults_on_one_host_each_send_their_own_token() {
+    let (a, b) = (SyncVault::new(), SyncVault::new());
+    let dirs = a.vault.dirs().clone();
+    let (at_a, at_b) = (
+        HttpRecorder::start(Answer::Challenge),
+        HttpRecorder::start(Answer::Challenge),
+    );
+    remoteauth::save(&dirs, RECORDER_HOST, HOST_TOKEN).unwrap();
+    remoteauth::save_for_vault(&dirs, &a.vault.id, RECORDER_HOST, "tok_a").unwrap();
+    remoteauth::save_for_vault(&dirs, &b.vault.id, RECORDER_HOST, "tok_b").unwrap();
+
+    fetch_and_push(&pointed_at(&a, &dirs, &at_a));
+    fetch_and_push(&pointed_at(&b, &dirs, &at_b));
+
+    assert_only_sent(&at_a, "tok_a");
+    assert_only_sent(&at_b, "tok_b");
+}
+
+#[test]
+fn a_vault_without_a_token_sends_the_hosts() {
+    let (a, other) = (SyncVault::new(), VaultId::new());
+    let dirs = a.vault.dirs().clone();
+    let recorder = HttpRecorder::start(Answer::Challenge);
+    remoteauth::save(&dirs, RECORDER_HOST, HOST_TOKEN).unwrap();
+    remoteauth::save_for_vault(&dirs, &other, RECORDER_HOST, "tok_other").unwrap();
+
+    for err in fetch_and_push(&pointed_at(&a, &dirs, &recorder)) {
+        assert_eq!(
+            err.remedy(),
+            Some(Remedy::AuthLogin {
+                host: RECORDER_HOST.into()
+            }),
+            "{err}"
+        );
+    }
+    assert_only_sent(&recorder, HOST_TOKEN);
+}
+
+#[test]
+fn a_refused_vault_token_never_falls_back_to_the_hosts() {
+    // Every shape of refusal: a 401 to the token, and a 403 or 404 that a
+    // host answers for a repository the token can't see.
+    for answer in [Answer::Challenge, Answer::Status(403), Answer::Status(404)] {
+        let a = SyncVault::new();
+        let dirs = a.vault.dirs().clone();
+        let recorder = HttpRecorder::start(answer.clone());
+        remoteauth::save(&dirs, RECORDER_HOST, HOST_TOKEN).unwrap();
+        remoteauth::save_for_vault(&dirs, &a.vault.id, RECORDER_HOST, "tok_a").unwrap();
+
+        for err in fetch_and_push(&pointed_at(&a, &dirs, &recorder)) {
+            assert_eq!(err.kind(), ErrorKind::LockedOrAuth, "{answer:?}: {err}");
+            assert_eq!(
+                err.remedy(),
+                Some(Remedy::AuthLoginVault {
+                    vault: a.vault.name.clone(),
+                    host: RECORDER_HOST.into()
+                }),
+                "{answer:?}: {err}"
+            );
+            assert!(!format!("{err} {err:?}").contains("tok_"), "{err:?}");
+        }
+        assert!(
+            !recorder
+                .authorizations()
+                .contains(&gittest::basic("gage", HOST_TOKEN)),
+            "{answer:?}: the host's token was sent"
+        );
+        if answer == Answer::Challenge {
+            assert_only_sent(&recorder, "tok_a");
+        }
+    }
+}
+
+#[test]
+fn an_unreachable_remote_never_suggests_a_vault_login() {
+    let a = SyncVault::new();
+    remoteauth::save_for_vault(a.vault.dirs(), &a.vault.id, RECORDER_HOST, "tok_a").unwrap();
+    gitrepo::set_remote(&a.vault.path, &gittest::refused_url()).unwrap();
+    for err in fetch_and_push(&a.vault) {
+        assert_eq!(err.kind(), ErrorKind::Unreachable, "{err}");
+        assert_eq!(err.remedy(), None, "{err}");
+    }
 }

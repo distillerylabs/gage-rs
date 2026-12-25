@@ -530,6 +530,10 @@ fn every_library_remedy() -> Vec<gage::Remedy> {
         R::KeyContinuity,
         R::AuthLogin { host: "h".into() },
         R::AuthLoginAgain { host: "h".into() },
+        R::AuthLoginVault {
+            vault: "v".into(),
+            host: "h".into(),
+        },
         R::UseHttps,
         R::ReRegister { name: "n".into() },
         R::EnrollOrRecover,

@@ -63,6 +63,10 @@ pub enum Remedy {
     AuthLogin { host: String },
     /// Store `host`'s token again: the stored file's permissions are too loose.
     AuthLoginAgain { host: String },
+    /// Store `vault`'s own token for `host` again: the one it has was
+    /// refused, or its file's permissions are too loose. Storing the host's
+    /// token doesn't help.
+    AuthLoginVault { vault: String, host: String },
     /// Use the remote's HTTPS URL with a stored token instead of SSH.
     UseHttps,
     /// Forget the registration `name` and clone the vault again.
@@ -109,6 +113,10 @@ impl From<&gage::Remedy> for Remedy {
             R::KeyContinuity => Remedy::KeyContinuity,
             R::AuthLogin { host } => Remedy::AuthLogin { host: host.clone() },
             R::AuthLoginAgain { host } => Remedy::AuthLoginAgain { host: host.clone() },
+            R::AuthLoginVault { vault, host } => Remedy::AuthLoginVault {
+                vault: vault.clone(),
+                host: host.clone(),
+            },
             R::UseHttps => Remedy::UseHttps,
             R::ReRegister { name } => Remedy::ReRegister { name: name.clone() },
             R::EnrollOrRecover => Remedy::EnrollOrRecover,

@@ -49,7 +49,7 @@ host's token, exactly as today.
 
 | # | Doc | Model | Depends on | Status |
 |---|---|---|---|---|
-| M0 [#283](https://github.com/distillerylabs/gage-rs/issues/283) | [m0-library.md](m0-library.md): storage, lookup, clone, removal, ADR and spec | **Opus** | parent branch | `[ ]` |
+| M0 [#283](https://github.com/distillerylabs/gage-rs/issues/283) | [m0-library.md](m0-library.md): storage, lookup, clone, removal, ADR and spec | **Opus** | parent branch | `[~]` |
 | M1 [#284](https://github.com/distillerylabs/gage-rs/issues/284) | [m1-cli.md](m1-cli.md): `auth --vault`, `--vault-token`, `vault remove` | Sonnet | M0 | `[ ]` |
 | M2 [#285](https://github.com/distillerylabs/gage-rs/issues/285) | [m2-bindings-docs-qa.md](m2-bindings-docs-qa.md): bindings, user docs, QA | Sonnet | M1 | `[ ]` |
 

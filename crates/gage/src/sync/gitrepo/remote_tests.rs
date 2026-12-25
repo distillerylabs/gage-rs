@@ -9,7 +9,7 @@ use super::worktree_tests::{head_id, read, write};
 use super::*;
 use crate::gittest::{self, Answer, BareRemote, Device, HttpRecorder};
 use crate::storage::xdgpaths::Dirs;
-use crate::sync::remoteauth::Method;
+use crate::sync::remoteauth::{Method, TokenSource};
 use crate::sync::syncerr::Kind;
 
 fn opts() -> RemoteOptions {
@@ -682,6 +682,7 @@ fn token(value: &str) -> Method {
     Method::Token {
         host: "127.0.0.1".into(),
         token: zeroize::Zeroizing::new(value.into()),
+        source: TokenSource::Host,
     }
 }
 

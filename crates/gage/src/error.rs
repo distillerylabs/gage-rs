@@ -66,6 +66,10 @@ pub enum Remedy {
     AuthLogin { host: String },
     /// Store `host`'s token again, or fix the token file's permissions.
     AuthLoginAgain { host: String },
+    /// Store `vault`'s own token for `host` again: the one it has was
+    /// refused, or others can read it. The host's token isn't tried in its
+    /// place (ADR-0088).
+    AuthLoginVault { vault: String, host: String },
     /// Use the remote's HTTPS URL with a stored token instead.
     UseHttps,
     /// Forget the registration `name` and clone the vault again.
@@ -107,7 +111,10 @@ impl Remedy {
     pub fn fixes_remote_access(&self) -> bool {
         matches!(
             self,
-            Remedy::AuthLogin { .. } | Remedy::AuthLoginAgain { .. } | Remedy::UseHttps
+            Remedy::AuthLogin { .. }
+                | Remedy::AuthLoginAgain { .. }
+                | Remedy::AuthLoginVault { .. }
+                | Remedy::UseHttps
         )
     }
 

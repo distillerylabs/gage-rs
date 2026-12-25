@@ -29,6 +29,9 @@ pub fn render(remedy: &Remedy) -> String {
         Remedy::AuthLoginAgain { host } => {
             format!("; fix it or run `gage auth login --host {host}` again")
         }
+        Remedy::AuthLoginVault { vault, .. } => {
+            format!("; fix it or run `gage auth login --vault {vault}` to store a new one")
+        }
         Remedy::UseHttps => "; use the remote's HTTPS URL with `gage auth login` instead".into(),
         Remedy::ReRegister { name } => {
             format!("; re-register it with `gage vault remove {name}` and `gage clone`")
@@ -99,6 +102,13 @@ mod tests {
             (
                 Remedy::AuthLoginAgain { host: host() },
                 "; fix it or run `gage auth login --host github.com` again",
+            ),
+            (
+                Remedy::AuthLoginVault {
+                    vault: "work".into(),
+                    host: host(),
+                },
+                "; fix it or run `gage auth login --vault work` to store a new one",
             ),
             (
                 Remedy::UseHttps,

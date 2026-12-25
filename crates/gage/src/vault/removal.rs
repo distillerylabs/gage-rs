@@ -4,10 +4,10 @@
 //! only forgets the registration and leaves the files to the person.
 //!
 //! The order is what makes a failure retryable: the clone goes first, then
-//! the identity and the trust cache, and the registration last. Until the
-//! last step the registration still names the vault, so calling again
-//! finishes the job; a clone that is already gone, or half gone, is
-//! removed without question.
+//! the identity, the trust cache and the vault's own tokens, and the
+//! registration last. Until the last step the registration still names the
+//! vault, so calling again finishes the job; a clone that is already gone,
+//! or half gone, is removed without question.
 
 use std::path::{Path, PathBuf};
 
@@ -19,6 +19,7 @@ use crate::storage::vaultconfig::{self, VaultId};
 use crate::storage::xdgpaths::Dirs;
 use crate::storage::{paths, vaultlock};
 use crate::sync::gitrepo::{self, RemoteState};
+use crate::sync::remoteauth;
 use crate::trust::trustcache::{self, TrustError};
 use crate::vault::{Layout, Vault};
 
@@ -121,6 +122,10 @@ pub enum RemoveError {
     /// the registration is kept.
     #[error(transparent)]
     Trust(#[from] TrustError),
+    /// Everything but the vault's own tokens is gone; the registration is
+    /// kept, so calling again finishes it.
+    #[error(transparent)]
+    Token(#[from] remoteauth::Error),
 }
 
 impl From<config::Error> for RemoveError {
@@ -156,6 +161,7 @@ impl HasKind for RemoveError {
             RemoveError::Clone { .. } => ErrorKind::Internal,
             RemoveError::Identity(e) => e.kind(),
             RemoveError::Trust(e) => e.kind(),
+            RemoveError::Token(e) => e.kind(),
         }
     }
 
@@ -171,6 +177,7 @@ impl HasKind for RemoveError {
             RemoveError::Lock(e) => e.remedy(),
             RemoveError::Identity(e) => e.remedy(),
             RemoveError::Trust(e) => e.remedy(),
+            RemoveError::Token(e) => e.remedy(),
             RemoveError::Clone { .. } => None,
         }
     }
@@ -178,17 +185,19 @@ impl HasKind for RemoveError {
 
 impl Vault {
     /// Removes the vault registered as `name` from this device: its clone,
-    /// its trust cache, its identity if `options` asks, and then its
-    /// registration. Contacts nothing, and changes nothing in the vault
-    /// itself or on its remote: this device stays a recipient
-    /// ([`Removed::still_a_recipient`]).
+    /// its trust cache, its identity if `options` asks, the tokens stored
+    /// for it alone, and then its registration. Contacts nothing, and
+    /// changes nothing in the vault itself or on its remote: this device
+    /// stays a recipient ([`Removed::still_a_recipient`]).
     ///
     /// The clone is looked for where [`RemoveOptions::layout`] places it,
     /// and deleted only when that is directly inside
     /// `$GAGE_DATA/vaults/`, where a frontend that names no path puts it,
     /// and no other registration points at it; otherwise it is kept and
     /// [`CloneRemoval::Kept`] says why. The saved token for the remote's
-    /// host is never touched: other vaults may use it.
+    /// host is never touched: other vaults may use it. Nor are the vault's
+    /// own while another registration has the same vault id, since they are
+    /// that one's too (ADR-0088).
     ///
     /// Before anything goes, it refuses ([`RemoveError::LocalOnly`]) when
     /// removing would lose something that exists only here, unless
@@ -281,6 +290,13 @@ impl Vault {
         }
 
         config::update(dirs, |global| -> Result<(), RemoveError> {
+            // Decided from the registry as it is now, under its lock, so a
+            // clone of the same vault registered meanwhile keeps its token.
+            if let Some(id) = &entry.id
+                && !global.another_has_id(name, id)
+            {
+                remoteauth::remove_for_vault(dirs, id)?;
+            }
             // Gone already (another call finished first) is what was asked.
             match global.unregister(name) {
                 Ok(_) | Err(RegistryError::NotRegistered(_)) => Ok(()),

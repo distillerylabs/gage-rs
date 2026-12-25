@@ -78,7 +78,8 @@ pub struct Error {
     detail: String,
     /// Advice that names no command: what to check about a local path.
     note: Option<String>,
-    remedy: Option<Remedy>,
+    /// Boxed only to keep the error small: it rides inside every write's.
+    remedy: Option<Box<Remedy>>,
 }
 
 impl Error {
@@ -105,7 +106,7 @@ impl Error {
     /// suggestion.
     /// The same failure with `remedy` as its advice.
     pub(crate) fn with_remedy(mut self, remedy: Remedy) -> Error {
-        self.remedy = Some(remedy);
+        self.remedy = Some(Box::new(remedy));
         self
     }
 
@@ -117,7 +118,7 @@ impl Error {
             self.note =
                 Some("check that the repository exists at that path and is readable".into());
         } else {
-            self.remedy = Some(Remedy::AuthLogin { host: host.into() });
+            self.remedy = Some(Box::new(Remedy::AuthLogin { host: host.into() }));
         }
         self
     }
@@ -136,7 +137,7 @@ impl HasKind for Error {
     }
 
     fn remedy(&self) -> Option<Remedy> {
-        self.remedy.clone()
+        self.remedy.as_deref().cloned()
     }
 }
 
