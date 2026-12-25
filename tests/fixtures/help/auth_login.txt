@@ -9,9 +9,14 @@ If the current vault's remote is on that host, the token is tested there
 first, without changing anything: a token the host refuses is not stored, and
 one that can read but not push is stored with a warning.
 
+A token stored this way is the host's, used by every vault on it that has
+none of its own. With --vault NAME it is stored for that vault alone, and
+tested against that vault's remote.
+
 Usage:
   gage auth login [OPTIONS]
 
 Options:
-      --host <host>  git host the token belongs to (default: the host of the current vault's origin)
-  -h, --help         Print help
+      --host <host>   git host the token belongs to (default: the host of the current vault's origin)
+      --vault <NAME>  a vault's own token, which it uses instead of its host's
+  -h, --help          Print help

@@ -13,7 +13,7 @@
 use std::path::PathBuf;
 
 use crate::exitcode::ExitCode;
-use clap::{Arg, ArgMatches};
+use clap::{Arg, ArgAction, ArgMatches};
 use gage::Prompter;
 use gage::enrollment::DEFAULT_ENROLLMENT_TTL;
 use gage::storage::config::RegistryError;
@@ -22,7 +22,7 @@ use gage::{CloneSpec, Vault};
 use gage::{storage::paths, vault};
 
 use super::enroll::enroll_device;
-use super::init::resolve_device_name;
+use super::init::{ask_vault_token, require_token_host, resolve_device_name};
 use super::{arg, dirs, fail, out};
 use crate::Io;
 use crate::error::CliError;
@@ -31,7 +31,10 @@ pub const LONG_ABOUT: &str = "Clone an existing vault from a remote.
 
 Cloning gets you the vault's files and history; it does NOT grant you access
 to their contents. If this device isn't already a recipient, gage says so and
-points at the command that generates a key to be added from a device that is.";
+points at the command that generates a key to be added from a device that is.
+
+--vault-token asks for a token to clone with, used in place of the host's
+and stored for this vault only (leave blank to use the host's).";
 
 pub fn flags() -> Vec<Arg> {
     vec![
@@ -47,6 +50,10 @@ pub fn flags() -> Vec<Arg> {
             .long("name")
             .value_name("NAME")
             .help("local name for the vault (default: inferred from the remote URL)"),
+        Arg::new("vault-token")
+            .long("vault-token")
+            .action(ArgAction::SetTrue)
+            .help("ask for a token to clone with, and store it for this vault only"),
     ]
 }
 
@@ -61,6 +68,10 @@ pub fn run(matches: &ArgMatches, io: &mut Io, prompter: &dyn Prompter) -> Result
         None => vault::name_from_url(url)?,
     };
     vault::check_name(&name)?;
+    let token_host = matches
+        .get_flag("vault-token")
+        .then(|| require_token_host(Some(url)))
+        .transpose()?;
 
     let device = match flag("device") {
         Some(explicit) => resolve_device_name(Some(&explicit), "")?,
@@ -85,7 +96,12 @@ pub fn run(matches: &ArgMatches, io: &mut Io, prompter: &dyn Prompter) -> Result
     // Clones, refuses a format_version this build doesn't know, and
     // registers; a failure is undone, leaving a --dir that already
     // existed as it was (ADR-0061).
-    let cloned = match Vault::clone_remote(&dirs, &spec) {
+    let token = match &token_host {
+        Some(host) => ask_vault_token(prompter, host, &name)?,
+        None => None,
+    };
+    let token = token.as_ref().map(|t| t.as_str());
+    let cloned = match Vault::clone_remote_with_token(&dirs, &spec, token) {
         Ok(cloned) => cloned,
         Err(CloneError::Registry(RegistryError::AlreadyRegistered(name))) => {
             return Err(fail(
@@ -102,6 +118,9 @@ pub fn run(matches: &ArgMatches, io: &mut Io, prompter: &dyn Prompter) -> Result
         io,
         &[format!("gage: cloned {name:?} to {}", spec.path.display())],
     );
+    if token.is_some() {
+        out(io, &[format!("gage: stored a token for vault {name:?}")]);
+    }
     if cloned.holds_identity {
         // This device already holds an identity for the vault. It was set
         // up deliberately and gage can't cheaply tell whether it is

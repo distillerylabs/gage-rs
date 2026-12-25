@@ -24,7 +24,8 @@ pub fn render(remedy: &Remedy) -> String {
         ),
         Remedy::AuthLogin { host } => format!(
             "; run `gage auth login --host {host}` to store a token for {host} \
-             (an existing one may have expired or been revoked)"
+             (an existing one may have expired or been revoked), or \
+             `gage auth login --vault NAME` for a token only that vault uses"
         ),
         Remedy::AuthLoginAgain { host } => {
             format!("; fix it or run `gage auth login --host {host}` again")
@@ -97,7 +98,7 @@ mod tests {
             ),
             (
                 Remedy::AuthLogin { host: host() },
-                "; run `gage auth login --host github.com` to store a token for github.com (an existing one may have expired or been revoked)",
+                "; run `gage auth login --host github.com` to store a token for github.com (an existing one may have expired or been revoked), or `gage auth login --vault NAME` for a token only that vault uses",
             ),
             (
                 Remedy::AuthLoginAgain { host: host() },

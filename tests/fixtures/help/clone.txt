@@ -4,6 +4,9 @@ Cloning gets you the vault's files and history; it does NOT grant you access
 to their contents. If this device isn't already a recipient, gage says so and
 points at the command that generates a key to be added from a device that is.
 
+--vault-token asks for a token to clone with, used in place of the host's
+and stored for this vault only (leave blank to use the host's).
+
 Usage:
   gage clone [OPTIONS] <remote-url>
 
@@ -14,4 +17,5 @@ Options:
       --device <NAME>  this device's name (default: normalized hostname)
       --dir <PATH>     target directory (default: $GAGE_DATA/vaults/<name>)
       --name <NAME>    local name for the vault (default: inferred from the remote URL)
+      --vault-token    ask for a token to clone with, and store it for this vault only
   -h, --help           Print help

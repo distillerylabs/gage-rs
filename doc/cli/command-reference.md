@@ -29,11 +29,11 @@ session, `use <vault>` sets the session's current vault instead, and
 
 | Command | Description |
 |---|---|
-| `init <name> [--dir PATH] [--remote URL] [--type git] [--method passphrase] [--device NAME] [--recipient PUBKEY ...] [--no-recovery-key \| --recovery-key-out FILE]` | Create a new vault and, by default, an offline recovery key shown once. **One-shot only.** |
-| `clone <remote-url> [--name NAME] [--dir PATH] [--device NAME]` | Clone an existing vault from a remote; offers to enroll this device. **One-shot only.** |
+| `init <name> [--dir PATH] [--remote URL [--vault-token]] [--type git] [--method passphrase] [--device NAME] [--recipient PUBKEY ...] [--no-recovery-key \| --recovery-key-out FILE]` | Create a new vault and, by default, an offline recovery key shown once. **One-shot only.** |
+| `clone <remote-url> [--name NAME] [--dir PATH] [--device NAME] [--vault-token]` | Clone an existing vault from a remote; offers to enroll this device. **One-shot only.** |
 | `vault list` | List registered vaults. |
 | `vault info [<name>]` | Show a vault's name, id, type, method, recipient count, format, and (for git) remote/status. |
-| `vault remove <name>` | Forget a vault locally, leaving its files untouched. |
+| `vault remove <name>` | Forget a vault locally, leaving its files untouched. Its own tokens go too. |
 | `vault set-default <name>` | Change which vault is used when none is given. |
 | `vault import --from NAME [--to NAME]` | Copy every entry of a classic-key (format 3) vault into an empty post-quantum (format 4) one, in one commit. The old vault is left unchanged. **One-shot only.** |
 
@@ -102,9 +102,9 @@ Details: [Sync and conflicts](sync.md).
 | Command | Description |
 |---|---|
 | `git set-remote <name> <url>` | Set or change a vault's git remote (origin). |
-| `auth login [--host HOST]` | Store a token for a git host. |
-| `auth status [--host HOST]` | Show which git hosts have a token. |
-| `auth logout [--host HOST]` | Forget a git host's token. |
+| `auth login [--host HOST \| --vault NAME]` | Store a token for a git host, or for one vault. |
+| `auth status [--host HOST \| --vault NAME]` | Show which hosts and vaults have a token, or which one a vault uses. |
+| `auth logout [--host HOST \| --vault NAME]` | Forget a git host's token, or a vault's own. |
 
 Details: [Git remotes and authentication](git-and-auth.md). HTTPS with a
 token is the supported path. SSH works best-effort, through ssh-agent only

@@ -22,7 +22,7 @@ M0.
 - `crates/gage-cli/src/remedy.rs`, and the `--use` value completion.
 - ADR-0080 for how `login` treats refused, read-only and offline checks.
 
-## Decisions to make first (proposed, for review)
+## Decisions to make first (settled)
 
 1. **`logout --vault NAME` forgets all of the vault's tokens**, on every
    host, so changing the remote can't leave one behind unseen.
@@ -35,7 +35,7 @@ M0.
 
 ## Tasks (tests first)
 
-- [ ] **`auth login --vault NAME`.**
+- [x] **`auth login --vault NAME`.**
   - Tests:
     - It stores the token for that vault, whichever vault is current, and
       leaves the host's token alone.
@@ -47,32 +47,32 @@ M0.
     - Plain `login` still stores the host's token, and says so when the
       current vault has its own and won't use it.
   - Then: let `current_origin` take a name, and share the check.
-- [ ] **`auth status`.**
+- [x] **`auth status`.**
   - Tests: it lists host tokens, then vault tokens by vault name, and shows
     the id for a vault no longer registered. `--vault NAME` says whether the
     vault uses its own token, the host's, or none. With no vault tokens the
     output is unchanged.
-- [ ] **`auth logout --vault NAME`.**
+- [x] **`auth logout --vault NAME`.**
   - Tests: it forgets only that vault's tokens, says which token the vault
     uses now, and succeeds twice.
-- [ ] **`clone --vault-token`.**
+- [x] **`clone --vault-token`.**
   - Tests: it clones with the prompted token when the host's token is refused,
     and later syncs use it. A refused token leaves no directory, registration
     or token, and the message doesn't suggest `auth login --host`.
-- [ ] **`init --remote --vault-token`.**
+- [x] **`init --remote --vault-token`.**
   - Tests: it asks even when a host token is stored, publishes with the new
     token, and stores it for the vault only. Without the flag, `init` is
     unchanged.
-- [ ] **`vault remove`** deletes the vault's tokens.
+- [x] **`vault remove`** deletes the vault's tokens.
   - Tests: the host's token stays, and so do the vault's when another
     registration has the same id.
-- [ ] **Remedies.** `AuthLoginVault` renders
+- [x] **Remedies.** `AuthLoginVault` renders
   `gage auth login --vault NAME`. The host remedy also mentions `--vault`.
   Update the stderr goldens.
-- [ ] **Completion** offers vault names after `--vault`.
-- [ ] **No leaks.** Extend `no_token_value_ever_appears_in_output` to the new
+- [x] **Completion** offers vault names after `--vault`.
+- [x] **No leaks.** Extend `no_token_value_ever_appears_in_output` to the new
   commands, one-shot and in a session, including the history file.
-- [ ] **Help.** Update the snapshots in `tests/fixtures/help/` and add the
+- [x] **Help.** Update the snapshots in `tests/fixtures/help/` and add the
   new flags to `doc/cli/command-reference.md` (its test checks command names,
   not flags).
 

@@ -17,6 +17,8 @@ for recipients you already hold public keys for.
 none is stored yet, init asks for one on the spot (leave blank to skip and
 try anonymously) — the same prompt as `gage auth login`, so a private repo
 doesn't need a separate auth login round trip before the first push succeeds.
+--vault-token asks instead for a token stored for this vault only, even when
+the host already has one.
 
 Usage:
   gage init [OPTIONS] <name>
@@ -32,5 +34,6 @@ Options:
       --recipient <KEY>          additional recipient public key (repeatable; this device's own key is always included)
       --recovery-key-out <FILE>  write the recovery key to this file (mode 0600) instead of showing it
       --remote <URL>             git remote (origin) URL; omit to start local-only
+      --vault-token              ask for a token for the remote, and store it for this vault only (needs --remote)
       --type <TYPE>              vault type (accepted: [git]) [default: git]
   -h, --help                     Print help

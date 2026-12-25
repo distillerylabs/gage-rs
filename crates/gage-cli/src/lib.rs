@@ -280,3 +280,5 @@ mod trustcache_cli_tests;
 mod vault_remove_tests;
 #[cfg(test)]
 mod vault_text_tests;
+#[cfg(test)]
+mod vault_token_tests;

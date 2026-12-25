@@ -7,7 +7,8 @@
 //! or stored before then, so it needs no rollback.
 //!
 //! `--remote` sets origin and publishes the new vault at once, asking for
-//! the host's token first if none is stored (#38).
+//! the host's token first if none is stored (#38), or with `--vault-token`
+//! for one of the vault's own (ADR-0088).
 
 use std::path::{Path, PathBuf};
 
@@ -22,6 +23,7 @@ use gage::vault::Initialized;
 use gage::{InitSpec, Vault};
 use gage::{UnlockMethod, VaultType};
 use gage::{devicename, storage::paths, storage::vaultconfig, sync::remoteauth};
+use zeroize::Zeroizing;
 
 use super::recoverykey::{
     KeyPlan, check_recovery_key_out_path, deliver_recovery_key, plan_recovery_key,
@@ -48,7 +50,9 @@ for recipients you already hold public keys for.
 --remote publishes the new vault immediately. If its host needs a token and
 none is stored yet, init asks for one on the spot (leave blank to skip and
 try anonymously) — the same prompt as `gage auth login`, so a private repo
-doesn't need a separate auth login round trip before the first push succeeds.";
+doesn't need a separate auth login round trip before the first push succeeds.
+--vault-token asks instead for a token stored for this vault only, even when
+the host already has one.";
 
 /// `init`'s default method, as a static so clap can hold its name.
 static DEFAULT_METHOD: UnlockMethod = UnlockMethod::Passphrase;
@@ -88,6 +92,10 @@ pub fn flags() -> Vec<Arg> {
             .long("remote")
             .value_name("URL")
             .help("git remote (origin) URL; omit to start local-only"),
+        Arg::new("vault-token")
+            .long("vault-token")
+            .action(ArgAction::SetTrue)
+            .help("ask for a token for the remote, and store it for this vault only (needs --remote)"),
         Arg::new("type")
             .long("type")
             .value_name("TYPE")
@@ -130,6 +138,11 @@ pub fn run(matches: &ArgMatches, io: &mut Io, prompter: &dyn Prompter) -> Result
     // evicted by its own rotation. Create refuses it too; this answers
     // before the registry is even read.
     check_device_label_free(&device)?;
+
+    let vault_token = matches.get_flag("vault-token");
+    if vault_token {
+        require_token_host(flag("remote").as_deref())?;
+    }
 
     let dirs = dirs(io)?;
     // Vault::init refuses a registered name too, and its check is the one
@@ -209,7 +222,7 @@ pub fn run(matches: &ArgMatches, io: &mut Io, prompter: &dyn Prompter) -> Result
     }
     out(io, &summary);
     let published = match &spec.remote {
-        Some(remote) => publish(io, prompter, &created, remote),
+        Some(remote) => publish(io, prompter, &created, remote, vault_token),
         None => Ok(()),
     };
     match (delivered, published) {
@@ -231,8 +244,18 @@ pub fn run(matches: &ArgMatches, io: &mut Io, prompter: &dyn Prompter) -> Result
 /// after some later write. The vault is created and registered by now and
 /// stays so whatever happens here: it is durable locally, and being unable
 /// to publish is a thing to report, never a reason to throw it away.
-fn publish(io: &mut Io, prompter: &dyn Prompter, v: &Vault, remote: &str) -> Result<(), CliError> {
-    ensure_remote_token(io, prompter, remote)?;
+fn publish(
+    io: &mut Io,
+    prompter: &dyn Prompter,
+    v: &Vault,
+    remote: &str,
+    vault_token: bool,
+) -> Result<(), CliError> {
+    if vault_token {
+        store_vault_token(io, prompter, v, remote)?;
+    } else {
+        ensure_remote_token(io, prompter, remote)?;
+    }
     let name = &v.name;
     let err = match v.push() {
         Ok(_) => {
@@ -302,6 +325,61 @@ fn ensure_remote_token(io: &mut Io, prompter: &dyn Prompter, remote: &str) -> Re
     remoteauth::save(&dirs, &host, &token)?;
     out(io, &[format!("gage: stored a token for {host}")]);
     Ok(())
+}
+
+/// `--vault-token`'s ask before the first push. It is asked whatever is
+/// stored for the host, and stored for this vault alone. A blank answer
+/// stores nothing, and the push goes with the host's token.
+fn store_vault_token(
+    io: &mut Io,
+    prompter: &dyn Prompter,
+    v: &Vault,
+    remote: &str,
+) -> Result<(), CliError> {
+    let host = require_token_host(Some(remote))?;
+    let Some(token) = ask_vault_token(prompter, &host, &v.name)? else {
+        return Ok(());
+    };
+    remoteauth::save_for_vault(&dirs(io)?, &v.id, &host, &token)?;
+    out(
+        io,
+        &[format!("gage: stored a token for vault {:?}", v.name)],
+    );
+    Ok(())
+}
+
+/// The host `--vault-token` would ask about. No remote, or one that is
+/// never sent a token, is refused, so that is known before anything is
+/// made or asked.
+pub(super) fn require_token_host(remote: Option<&str>) -> Result<String, CliError> {
+    let host = match remote {
+        Some(remote) => {
+            remoteauth::check_new_remote(remote)?;
+            remoteauth::token_host(remote)?
+        }
+        None => String::new(),
+    };
+    if host.is_empty() {
+        return Err(fail(
+            ExitCode::Usage,
+            "--vault-token needs an https:// remote: gage sends a token nowhere else",
+        ));
+    }
+    Ok(host)
+}
+
+/// Prompts for a vault's own token; `None` for a blank answer.
+pub(super) fn ask_vault_token(
+    prompter: &dyn Prompter,
+    host: &str,
+    name: &str,
+) -> Result<Option<Zeroizing<String>>, CliError> {
+    let token = prompter
+        .value(&format!(
+            "token for vault {name:?} on {host} (leave blank to use the host's)"
+        ))
+        .map_err(|e| fail(ExitCode::LockedOrAuth, e))?;
+    Ok((!token.trim().is_empty()).then_some(token))
 }
 
 /// `--device` if given, or else this machine's normalized hostname, by

@@ -170,10 +170,10 @@ pub fn subcommand_candidates(reg: &Registry, parent: &Command) -> Vec<String> {
 }
 
 /// The flags whose value is a vault name. `-u/--use` is every entry
-/// command's vault selector; `--to-vault` (`mv`/`cp`) joins when those
-/// are registered.
+/// command's vault selector, `--vault` is `auth`'s; `--to-vault`
+/// (`mv`/`cp`) joins when those are registered.
 fn takes_vault_name(word: &str) -> bool {
-    matches!(word, "-u" | "--use")
+    matches!(word, "-u" | "--use" | "--vault")
 }
 
 /// Every vault registered in global config, sorted: the candidates for

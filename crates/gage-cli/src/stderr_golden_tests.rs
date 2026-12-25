@@ -129,7 +129,7 @@ fn locked_or_auth_is_a_refused_push_with_the_login_hint() {
         &env,
         &r,
         ExitCode::LockedOrAuth,
-        "gage: the remote refused access: 127.0.0.1 rejected the credentials gage offered; run `gage auth login --host 127.0.0.1` to store a token for 127.0.0.1 (an existing one may have expired or been revoked)\n",
+        "gage: the remote refused access: 127.0.0.1 rejected the credentials gage offered; run `gage auth login --host 127.0.0.1` to store a token for 127.0.0.1 (an existing one may have expired or been revoked), or `gage auth login --vault NAME` for a token only that vault uses\n",
     );
 }
 
@@ -394,7 +394,8 @@ fn a_remedy_rendered_auth_failure_keeps_the_token_out() {
     assert!(
         rendered.ends_with(
             "; run `gage auth login --host github.com` to store a token for github.com \
-             (an existing one may have expired or been revoked)"
+             (an existing one may have expired or been revoked), or \
+             `gage auth login --vault NAME` for a token only that vault uses"
         ),
         "{rendered}"
     );
