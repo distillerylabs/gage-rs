@@ -24,6 +24,9 @@ gage git set-remote <name> <url>
 gage clone <url> [--name NAME] [--dir DIR] [--device NAME]
 ```
 
+`init --remote` and `clone` also take
+[`--vault-token`](#a-token-for-one-vault).
+
 A URL with credentials in it (`https://user:secret@host/...`, or any
 username on `http(s)`) is refused (exit `2`): it would be stored and shown
 in the clear. Store a token with `gage auth login` instead. An SSH username,
@@ -67,16 +70,16 @@ instead (`gage identity add` there, `gage recipient add` here). See
 ## HTTPS with a token: the supported path
 
 ```
-gage auth login  [--host HOST]     # store a token for a git host
-gage auth status [--host HOST]     # which hosts have a token stored
-gage auth logout [--host HOST]     # forget it
+gage auth login  [--host HOST | --vault NAME]  # store a token
+gage auth status [--host HOST | --vault NAME]  # what is stored
+gage auth logout [--host HOST | --vault NAME]  # forget it
 ```
 
 This works the same against GitHub, GitLab, Gitea, Bitbucket or a
 self-hosted server. It's not a GitHub feature; it's what follows from SSH
-config not being honored. A token belongs to a *host*, not a vault: two
-vaults on the same host share one. `--host` defaults to the host of the
-current vault's `origin`.
+config not being honored. A token is stored for a *host*, and every vault
+on that host uses it unless it has [its own](#a-token-for-one-vault).
+`--host` defaults to the host of the current vault's `origin`.
 
 - **Scope the token as narrowly as your host allows.** On GitHub, use a
   fine-grained personal access token limited to the vault's repository,
@@ -110,8 +113,8 @@ current vault's `origin`.
   - A token for any other host (`--host` naming one no current vault uses)
     is stored without a check, and `login` says it wasn't checked.
 - **A rejected or expired token fails legibly** (exit `5`), naming the
-  host and `gage auth login` as the fix, rather than a bare HTTP 401 or
-  403.
+  host and `gage auth login` as the fix (`gage auth login --vault NAME`
+  for a vault's own token), rather than a bare HTTP 401 or 403.
 - **Tokens are stored at `$GAGE_STATE/tokens/<host>`**, mode `0600`, in
   local device state that is never synced (see
   [Configuration](configuration.md)): a token can always be had again by
@@ -120,6 +123,46 @@ current vault's `origin`.
 
 A remote that is a local path (a bare repository on a mounted disk, say)
 needs no token.
+
+### A token for one vault
+
+A token limited to one repository can't serve a second vault on the same
+host. Give each vault its own instead:
+
+```
+gage auth login --vault work
+```
+
+- **A vault uses its own token if it has one, then its host's, then none.**
+  Fetches, pushes and the check `login` makes all follow that order.
+- **The host's token is never tried in place of a refused one.** If the
+  vault's token has expired or lacks access, the command fails (exit `5`)
+  and names `gage auth login --vault NAME`, even when the host's token would
+  have worked. `gage auth logout --vault NAME` returns the vault to the
+  host's token.
+- **It still belongs to a host.** It is stored for the host of the vault's
+  `origin` and only sent there. If `git set-remote` moves the vault to
+  another host, the vault uses that host's token.
+- **`--vault-token` on `clone` and `init --remote`** prompts for a token,
+  uses it, and stores it for that vault only, since both contact the remote
+  before `auth login --vault` could name the vault. It takes no value. A
+  blank answer stores nothing and uses the host's token. It needs an
+  `https://` remote (or `http://` to this machine). A `clone` that fails
+  stores nothing.
+- **`login --vault` tests the token** against that vault's remote, as
+  `login` does for a host.
+- **`status`** lists each vault token as `vault NAME  HOST  configured`.
+  `status --vault NAME` says whether that vault uses its own token or the
+  host's.
+- **`logout --vault NAME`** forgets the vault's tokens for every host.
+  `gage vault remove` does the same, unless another registration is a clone
+  of the same vault.
+- **Two registrations of one vault share its token**, so cloning it again
+  with another token replaces it for both.
+
+Vault tokens are stored at `$GAGE_STATE/vault-tokens/<vault-id>/<host>`,
+with the same permissions and checks as a host's, and are never committed.
+An older gage ignores them and uses the host's token.
 
 ## SSH remotes
 

@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Origin: Q-REMOTE-AUTH ([entry](../archive/rust-port/open-questions.md#q-remote-auth))
+- Extended by: [ADR-0088](0088-per-vault-tokens.md), a token for one vault
 
 ## Decision
 

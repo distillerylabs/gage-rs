@@ -532,18 +532,35 @@ pub struct SyncReport {
 /// the vault. `with_recovery_key` also makes an offline recovery key, returned
 /// only once the vault exists; without one, this device's identity file is the
 /// only way in.
+///
+/// `token` is `remote`'s access token for this vault alone, used in place of
+/// the host's from the first sync on (ADR-0088). One that `remote` would
+/// never be sent, or an empty one, is `Usage` before anything is made. If it
+/// can't be written once the vault exists, the vault is still returned, so
+/// that its recovery key isn't lost, and `prompter` gets a warning with the
+/// `AuthLoginVault` remedy.
 #[uniffi::export]
 pub fn init_vault(
     roots: Roots,
     name: String,
     device: String,
     remote: Option<String>,
+    token: Option<String>,
     with_recovery_key: bool,
     prompter: Arc<dyn Prompter>,
 ) -> Result<InitializedVault, GageError> {
+    let token = token.map(Zeroizing::new);
     let dirs = roots.dirs();
     // The name becomes a path component below, so it is checked first.
     gage::vault::check_name(&name).map_err(GageError::from_core)?;
+    // The vault's own token and the host it is for, checked before anything
+    // is made.
+    let token = token
+        .map(|token| own_token_host(remote.as_deref()).map(|host| (host, token)))
+        .transpose()?;
+    if token.as_ref().is_some_and(|(_, t)| t.trim().is_empty()) {
+        return Err(GageError::from_core(remoteauth::Error::EmptyToken));
+    }
     // An `if`, not `.then(|| …)`: a closure returning `RecoveryError`
     // crosses clippy's `result_large_err` limit on Windows.
     let mut recovery = if with_recovery_key {
@@ -570,6 +587,17 @@ pub fn init_vault(
         &Bridge(prompter.as_ref()),
     )
     .map_err(GageError::from_core)?;
+    if let Some((host, token)) = token
+        && let Err(e) = remoteauth::save_for_vault(&dirs, &made.vault.id, &host, &token)
+    {
+        prompter.warn(Warning {
+            text: format!("the vault was made, but its token was not stored: {e}"),
+            remedy: Some(Remedy::AuthLoginVault {
+                vault: made.vault.name.clone(),
+                host,
+            }),
+        });
+    }
     Ok(InitializedVault {
         vault: Arc::new(Vault {
             inner: made.vault,
@@ -580,6 +608,27 @@ pub fn init_vault(
             .as_mut()
             .map(|key| std::mem::take(&mut *key.secret)),
     })
+}
+
+/// The host a token for `remote` alone would be sent to. No remote, or one
+/// that is never sent a token, is `Usage`.
+fn own_token_host(remote: Option<&str>) -> Result<String, GageError> {
+    let host = match remote {
+        Some(remote) => remoteauth::token_host(remote).map_err(GageError::from_core)?,
+        None => String::new(),
+    };
+    if host.is_empty() {
+        return Err(no_token_remote(None));
+    }
+    Ok(host)
+}
+
+fn no_token_remote(remedy: Option<Remedy>) -> GageError {
+    GageError::new(
+        ErrorKind::Usage,
+        "a vault's own token needs an https:// remote: gage sends a token nowhere else".into(),
+        remedy,
+    )
 }
 
 /// Stores `host`'s token for fetches and pushes. It goes in and never comes
@@ -642,17 +691,23 @@ pub fn check_remote_token(
 /// Clones the vault at `url` and registers it as `name` for `device`. Cloning
 /// grants no access: see [`ClonedVault::holds_identity`]. A failed clone is
 /// undone.
+///
+/// `token` clones with it in place of the host's, and stores it for this
+/// vault alone (ADR-0088). A clone that fails leaves none behind. A remote
+/// that would never be sent one is `Usage`.
 #[uniffi::export]
 pub fn clone_vault(
     roots: Roots,
     name: String,
     url: String,
     device: String,
+    token: Option<String>,
 ) -> Result<ClonedVault, GageError> {
+    let token = token.map(Zeroizing::new);
     let dirs = roots.dirs();
     // The name becomes a path component below, so it is checked first.
     gage::vault::check_name(&name).map_err(GageError::from_core)?;
-    let cloned = gage::Vault::clone_remote(
+    let cloned = gage::Vault::clone_remote_with_token(
         &dirs,
         &CloneSpec {
             path: paths::vaults_dir(&dirs).join(&name),
@@ -660,6 +715,7 @@ pub fn clone_vault(
             url,
             device,
         },
+        token.as_deref().map(String::as_str),
     )
     .map_err(GageError::from_core)?;
     Ok(ClonedVault {
@@ -699,8 +755,9 @@ pub struct RemovedVault {
 
 /// Removes the vault registered as `name` from this device: its clone, its
 /// trust record, this device's identity file if `delete_identity`, and its
-/// registration. Contacts nothing and changes nothing on the remote, and
-/// leaves the saved token for its host alone (ADR-0082).
+/// registration. Contacts nothing and changes nothing on the remote. The
+/// vault's own tokens go too, unless another registration has the same vault
+/// id; the saved token for its host is left alone (ADR-0082, ADR-0088).
 ///
 /// Refused with `Conflict`, removing nothing, when something exists only
 /// here: no remote (remedy `SetRemote`), commits never pushed (`Push`),
@@ -811,14 +868,60 @@ impl Vault {
     }
 
     /// [`check_remote_token`] against this vault's remote: for Settings, a
-    /// new token before it is saved, or the stored one. A vault with no
-    /// remote is `Usage` with the `SetRemote` remedy.
+    /// new token before it is saved, or the stored one a sync would send,
+    /// the vault's own before its host's. A vault with no remote is `Usage`
+    /// with the `SetRemote` remedy.
     pub fn check_remote_token(&self, token: Option<String>) -> Result<RemoteAccess, GageError> {
         let token = token.map(Zeroizing::new);
         self.inner
             .check_remote(token.as_deref().map(String::as_str))
             .map(RemoteAccess::from)
             .map_err(GageError::from_core)
+    }
+
+    /// Stores a token for this vault alone, used in place of its host's
+    /// (ADR-0088). It is kept for the host of the vault's remote and only
+    /// ever sent there. It is not tested: try it with
+    /// [`Vault::check_remote_token`] first. It goes in and never comes back
+    /// out (ADR-0063).
+    ///
+    /// A vault whose remote takes no token is `Usage`, with the `SetRemote`
+    /// remedy if it has no remote at all.
+    pub fn save_token(&self, token: String) -> Result<(), GageError> {
+        let token = Zeroizing::new(token);
+        let remote = self.inner.remote().map_err(GageError::from_core)?;
+        let remedy = remote.is_none().then_some(Remedy::SetRemote);
+        let host = remote
+            .and_then(|r| r.token_host)
+            .ok_or_else(|| no_token_remote(remedy))?;
+        remoteauth::save_for_vault(&self.dirs, &self.inner.id, &host, &token)
+            .map_err(GageError::from_core)
+    }
+
+    /// Forgets this vault's own tokens, on every host, so it uses its host's
+    /// again. Having none is not an error.
+    pub fn remove_token(&self) -> Result<(), GageError> {
+        remoteauth::remove_for_vault(&self.dirs, &self.inner.id).map_err(GageError::from_core)
+    }
+
+    /// Whether this vault has its own token for its remote's host, and so
+    /// won't use the host's. One that would be refused, its file readable by
+    /// others, still counts. A token saved before the remote moved to another
+    /// host doesn't; [`Vault::remove_token`] forgets it too.
+    pub fn has_own_token(&self) -> Result<bool, GageError> {
+        let remote = self.inner.remote().map_err(GageError::from_core)?;
+        let Some(host) = remote.and_then(|r| r.token_host) else {
+            return Ok(false);
+        };
+        let scope = remoteauth::VaultScope {
+            id: self.inner.id.clone(),
+            name: self.inner.name.clone(),
+        };
+        match remoteauth::load_for_vault(&self.dirs, &scope, &host) {
+            Err(remoteauth::Error::NoToken { .. }) => Ok(false),
+            Err(e @ remoteauth::Error::Io { .. }) => Err(GageError::from_core(e)),
+            _ => Ok(true),
+        }
     }
 
     /// Unlocks this device's identity, asking `prompter` for as many tries

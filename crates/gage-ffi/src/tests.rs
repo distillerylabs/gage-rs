@@ -17,7 +17,7 @@ use gage::storage::config::{self, Global, VaultEntry};
 use gage::storage::xdgpaths::Dirs;
 use gage::storage::{identityfile, paths};
 use gage::sync::remotesync::RemoteSyncer;
-use gage::sync::{gitrepo, syncerr};
+use gage::sync::{gitrepo, remoteauth, syncerr};
 use gage::testsupport::{fast_scrypt, format_v3};
 use gage::trust::recipient;
 use gage::{CreateSpec, ErrorKind, InitSpec, UnlockMethod, VaultId, VaultType};
@@ -594,6 +594,7 @@ impl Phone {
             VAULT.into(),
             remote.to_str().unwrap().into(),
             DEVICE.into(),
+            None,
         )
         .unwrap()
     }
@@ -729,6 +730,7 @@ fn init_creates_and_registers_a_vault_that_list_then_reads() {
         VAULT.into(),
         DEVICE.into(),
         None,
+        None,
         false,
         prompter.clone(),
     )
@@ -757,6 +759,7 @@ fn cancelling_the_new_passphrase_creates_nothing() {
         VAULT.into(),
         DEVICE.into(),
         None,
+        None,
         true,
         prompter,
     )
@@ -779,6 +782,7 @@ fn init_returns_the_recovery_key_only_when_asked_and_lists_it_as_a_recipient() {
         VAULT.into(),
         DEVICE.into(),
         None,
+        None,
         false,
         answering_passphrase(),
     )
@@ -791,6 +795,7 @@ fn init_returns_the_recovery_key_only_when_asked_and_lists_it_as_a_recipient() {
         with.roots(),
         VAULT.into(),
         DEVICE.into(),
+        None,
         None,
         true,
         answering_passphrase(),
@@ -812,6 +817,7 @@ fn info_reports_format_4_for_a_new_vault() {
         phone.roots(),
         VAULT.into(),
         DEVICE.into(),
+        None,
         None,
         false,
         answering_passphrase(),
@@ -852,6 +858,7 @@ fn a_new_vault_with_a_remote_is_published_by_sync() {
         VAULT.into(),
         DEVICE.into(),
         Some(remote.path().to_str().unwrap().into()),
+        None,
         false,
         answering_passphrase(),
     )
@@ -1067,6 +1074,7 @@ fn init_into_a_taken_target_is_a_conflict_and_removes_the_identity_it_made() {
         VAULT.into(),
         DEVICE.into(),
         None,
+        None,
         false,
         answering_passphrase(),
     )
@@ -1089,6 +1097,7 @@ fn a_registered_name_is_refused_before_asking_anything() {
         VAULT.into(),
         DEVICE.into(),
         None,
+        None,
         false,
         answering_passphrase(),
     )
@@ -1098,6 +1107,7 @@ fn a_registered_name_is_refused_before_asking_anything() {
         phone.roots(),
         VAULT.into(),
         DEVICE.into(),
+        None,
         None,
         false,
         ScriptedPrompter::answering(vec![]),
@@ -1114,6 +1124,7 @@ fn a_registered_name_is_refused_before_asking_anything() {
         VAULT.into(),
         gittest::new_bare_remote().path().to_str().unwrap().into(),
         DEVICE.into(),
+        None,
     )
     .map(|_| ())
     .unwrap_err();
@@ -1130,6 +1141,7 @@ fn a_failed_clone_is_undone_and_registers_nothing() {
         VAULT.into(),
         missing.to_str().unwrap().into(),
         DEVICE.into(),
+        None,
     )
     .map(|_| ())
     .unwrap_err();
@@ -1164,6 +1176,7 @@ fn a_clone_this_build_cannot_read_rolls_back_as_a_conflict() {
         VAULT.into(),
         owner.remote.path().to_str().unwrap().into(),
         DEVICE.into(),
+        None,
     )
     .map(|_| ())
     .unwrap_err();
@@ -1222,6 +1235,7 @@ fn a_name_that_would_leave_the_vaults_directory_is_refused_before_anything() {
         "../evil".into(),
         DEVICE.into(),
         None,
+        None,
         false,
         ScriptedPrompter::answering(vec![]),
     )
@@ -1232,6 +1246,7 @@ fn a_name_that_would_leave_the_vaults_directory_is_refused_before_anything() {
         "../evil".into(),
         gittest::new_bare_remote().path().to_str().unwrap().into(),
         DEVICE.into(),
+        None,
     )
     .map(|_| ())
     .unwrap_err();
@@ -1254,6 +1269,7 @@ fn phone_with_origin(url: String) -> (Phone, Arc<Vault>) {
         VAULT.into(),
         DEVICE.into(),
         Some(url),
+        None,
         false,
         answering_passphrase(),
     )
@@ -1790,6 +1806,7 @@ fn remove_vault_removes_the_clone_identity_and_registration_and_says_it_is_still
         VAULT.into(),
         DEVICE.into(),
         Some(remote.path().to_str().unwrap().into()),
+        None,
         true,
         answering_passphrase(),
     )
@@ -1821,6 +1838,7 @@ fn remove_vault_refuses_the_only_copy_until_told_to_discard_it() {
         phone.roots(),
         VAULT.into(),
         DEVICE.into(),
+        None,
         None,
         false,
         answering_passphrase(),
@@ -1863,6 +1881,7 @@ fn a_vault_opens_reads_and_removes_after_the_app_container_moves() {
             VAULT.into(),
             DEVICE.into(),
             Some(remote.path().to_str().unwrap().into()),
+            None,
             // A second key, so deleting this device's isn't refused.
             true,
             answering_passphrase(),
@@ -1920,4 +1939,303 @@ fn remove_vault_of_an_unregistered_name_is_not_found() {
     let phone = Phone::new();
     let err = remove_vault(phone.roots(), VAULT.into(), false, false).unwrap_err();
     assert!(matches!(err, GageError::NotFound { .. }), "got {err:?}");
+}
+
+// --- a vault's own token (ADR-0088) -------------------------------------
+
+const HOSTS_TOKEN: &str = "tok_the_hosts";
+
+/// Every vault token on the device, as its host.
+fn vault_token_hosts(dirs: &Dirs) -> Vec<String> {
+    remoteauth::vault_tokens(dirs)
+        .unwrap()
+        .into_iter()
+        .map(|(_, host)| host)
+        .collect()
+}
+
+#[test]
+fn a_saved_vault_token_is_what_a_sync_sends_until_it_is_removed() {
+    let recorder = HttpRecorder::start(RecorderAnswer::Challenge);
+    let (phone, vault) = phone_with_origin(recorder.url("me/vault.git"));
+    save_remote_token(phone.roots(), RECORDER_HOST.into(), HOSTS_TOKEN.into()).unwrap();
+    assert!(!vault.has_own_token().unwrap());
+
+    vault.save_token(TOKEN.into()).unwrap();
+
+    assert!(vault.has_own_token().unwrap());
+    let err = vault.sync(ScriptedPrompter::answering(vec![])).unwrap_err();
+    let sent = recorder.authorizations();
+    let own = gittest::basic("gage", TOKEN);
+    assert!(
+        !sent.is_empty() && sent.iter().all(|a| *a == own),
+        "{sent:?}"
+    );
+    assert_eq!(
+        err.remedy(),
+        Some(Remedy::AuthLoginVault {
+            vault: VAULT.into(),
+            host: RECORDER_HOST.into()
+        })
+    );
+    assert!(!format!("{err} {err:?} {vault:?}").contains(TOKEN));
+
+    vault.remove_token().unwrap();
+
+    assert!(!vault.has_own_token().unwrap());
+    let before = recorder.authorizations().len();
+    vault.sync(ScriptedPrompter::answering(vec![])).unwrap_err();
+    let sent = recorder.authorizations().split_off(before);
+    let hosts = gittest::basic("gage", HOSTS_TOKEN);
+    assert!(
+        !sent.is_empty() && sent.iter().all(|a| *a == hosts),
+        "{sent:?}"
+    );
+    // Removing one that isn't there is not an error.
+    vault.remove_token().unwrap();
+}
+
+#[test]
+fn a_vault_with_no_token_taking_remote_is_refused_a_token() {
+    let local = gittest::new_bare_remote();
+    let (phone, with_path) = phone_with_origin(local.path().to_str().unwrap().into());
+    let fixture = Fixture::new(&[]);
+
+    for (dirs, vault, remedy) in [
+        (&phone.dirs, with_path, None),
+        (&fixture.dirs, fixture.open(), Some(Remedy::SetRemote)),
+    ] {
+        let err = vault.save_token(TOKEN.into()).unwrap_err();
+
+        assert!(matches!(err, GageError::Usage { .. }), "got {err:?}");
+        assert_eq!(err.remedy(), remedy, "{err:?}");
+        assert!(!format!("{err} {err:?}").contains(TOKEN));
+        assert!(!vault.has_own_token().unwrap());
+        assert!(vault_token_hosts(dirs).is_empty());
+    }
+}
+
+#[test]
+fn an_empty_vault_token_is_usage() {
+    let recorder = HttpRecorder::start(RecorderAnswer::Challenge);
+    let (_phone, vault) = phone_with_origin(recorder.url("me/vault.git"));
+
+    let err = vault.save_token(" \n".into()).unwrap_err();
+
+    assert!(matches!(err, GageError::Usage { .. }), "got {err:?}");
+    assert!(!vault.has_own_token().unwrap());
+}
+
+/// `owner`'s vault behind a host that lets only `TOKEN` in.
+fn behind_token(owner: &Owner) -> HttpRecorder {
+    HttpRecorder::start(RecorderAnswer::Serve {
+        token: TOKEN.into(),
+        repo: owner.remote.path().into(),
+    })
+}
+
+fn clone_with(phone: &Phone, url: &str, token: Option<&str>) -> Result<ClonedVault, GageError> {
+    clone_vault(
+        phone.roots(),
+        VAULT.into(),
+        url.into(),
+        DEVICE.into(),
+        token.map(Into::into),
+    )
+}
+
+#[test]
+fn a_clone_token_is_sent_and_stored_for_the_vault_only() {
+    let owner = Owner::publishing(&[]);
+    let recorder = behind_token(&owner);
+    let phone = Phone::new();
+    save_remote_token(phone.roots(), RECORDER_HOST.into(), HOSTS_TOKEN.into()).unwrap();
+
+    let cloned = clone_with(&phone, &recorder.url("me/vault.git"), Some(TOKEN)).unwrap();
+
+    let sent = recorder.authorizations();
+    let own = gittest::basic("gage", TOKEN);
+    assert!(
+        !sent.is_empty() && sent.iter().all(|a| *a == own),
+        "{sent:?}"
+    );
+    assert!(cloned.vault.has_own_token().unwrap());
+    assert_eq!(vault_token_hosts(&phone.dirs), [RECORDER_HOST]);
+    assert_eq!(
+        *remoteauth::load(&phone.dirs, RECORDER_HOST).unwrap(),
+        HOSTS_TOKEN
+    );
+    assert!(!format!("{cloned:?}").contains(TOKEN));
+}
+
+#[test]
+fn a_clone_without_a_token_uses_the_hosts_and_stores_none() {
+    let owner = Owner::publishing(&[]);
+    let recorder = behind_token(&owner);
+    let phone = Phone::new();
+    save_remote_token(phone.roots(), RECORDER_HOST.into(), TOKEN.into()).unwrap();
+
+    let cloned = clone_with(&phone, &recorder.url("me/vault.git"), None).unwrap();
+
+    assert!(!cloned.vault.has_own_token().unwrap());
+    assert!(vault_token_hosts(&phone.dirs).is_empty());
+}
+
+#[test]
+fn a_failed_clone_with_a_token_leaves_none_behind() {
+    let owner = Owner::publishing(&[]);
+    let recorder = behind_token(&owner);
+    let phone = Phone::new();
+    let wrong = "tok_wrong_do_not_print";
+    let local = owner.remote.path().to_str().unwrap().to_string();
+
+    for (url, token, usage) in [
+        (recorder.url("me/vault.git"), wrong, false),
+        (local, TOKEN, true),
+    ] {
+        let err = clone_with(&phone, &url, Some(token))
+            .map(|_| ())
+            .unwrap_err();
+
+        assert_eq!(matches!(err, GageError::Usage { .. }), usage, "{err:?}");
+        assert!(!format!("{err} {err:?}").contains(token), "{err:?}");
+        assert!(vault_token_hosts(&phone.dirs).is_empty());
+        assert!(!phone.vault_dir().exists());
+    }
+}
+
+fn init_with_token(
+    phone: &Phone,
+    remote: Option<String>,
+    token: &str,
+    recovery: bool,
+    prompter: Arc<ScriptedPrompter>,
+) -> Result<crate::InitializedVault, GageError> {
+    init_vault(
+        phone.roots(),
+        VAULT.into(),
+        DEVICE.into(),
+        remote,
+        Some(token.into()),
+        recovery,
+        prompter,
+    )
+}
+
+#[test]
+fn an_init_token_is_stored_for_the_vault_only_and_sent_by_the_next_sync() {
+    let recorder = HttpRecorder::start(RecorderAnswer::Challenge);
+    let phone = Phone::new();
+
+    let made = init_with_token(
+        &phone,
+        Some(recorder.url("me/vault.git")),
+        TOKEN,
+        false,
+        answering_passphrase(),
+    )
+    .unwrap();
+
+    assert!(made.vault.has_own_token().unwrap());
+    assert_eq!(vault_token_hosts(&phone.dirs), [RECORDER_HOST]);
+    assert!(remote_token_hosts(phone.roots()).unwrap().is_empty());
+    assert!(!format!("{made:?}").contains(TOKEN));
+    made.vault
+        .sync(ScriptedPrompter::answering(vec![]))
+        .unwrap_err();
+    let sent = recorder.authorizations();
+    assert!(sent.contains(&gittest::basic("gage", TOKEN)), "{sent:?}");
+}
+
+#[test]
+fn an_unusable_init_token_is_refused_before_anything_is_made() {
+    let local = gittest::new_bare_remote();
+    let https = "https://git.example.com/me/vault.git";
+
+    for (remote, token) in [
+        (None, TOKEN),
+        (Some(local.path().to_str().unwrap()), TOKEN),
+        (Some("git@git.example.com:me/vault.git"), TOKEN),
+        (Some(https), " \n"),
+    ] {
+        let phone = Phone::new();
+
+        let err = init_with_token(
+            &phone,
+            remote.map(Into::into),
+            token,
+            false,
+            ScriptedPrompter::answering(vec![]),
+        )
+        .map(|_| ())
+        .unwrap_err();
+
+        assert!(
+            matches!(err, GageError::Usage { .. }),
+            "{remote:?}: {err:?}"
+        );
+        assert!(!format!("{err} {err:?}").contains(TOKEN));
+        assert!(!phone.vault_dir().exists(), "{remote:?}");
+        assert!(phone.holds_no_identity(), "{remote:?}");
+        assert!(vault_token_hosts(&phone.dirs).is_empty());
+    }
+}
+
+#[test]
+fn a_failed_init_with_a_token_leaves_none_behind() {
+    let phone = Phone::new();
+
+    init_with_token(
+        &phone,
+        Some("https://git.example.com/me/vault.git".into()),
+        TOKEN,
+        false,
+        ScriptedPrompter::answering(vec![Answer::Fail(PromptError::Cancelled)]),
+    )
+    .map(|_| ())
+    .unwrap_err();
+
+    assert!(vault_token_hosts(&phone.dirs).is_empty());
+}
+
+// The vault exists by then, and its recovery key is only ever returned here.
+#[test]
+fn a_token_that_cant_be_stored_after_init_warns_and_keeps_the_recovery_key() {
+    let phone = Phone::new();
+    std::fs::create_dir_all(&phone.dirs.state).unwrap();
+    // A file where the tokens' directory goes.
+    std::fs::write(paths::vault_tokens_root(&phone.dirs), "").unwrap();
+    let prompter = answering_passphrase();
+
+    let made = init_with_token(
+        &phone,
+        Some("https://git.example.com/me/vault.git".into()),
+        TOKEN,
+        true,
+        prompter.clone(),
+    )
+    .unwrap();
+
+    assert!(made.recovery_key.is_some());
+    let warnings = prompter.warnings();
+    let remedy = Some(Remedy::AuthLoginVault {
+        vault: VAULT.into(),
+        host: "git.example.com".into(),
+    });
+    assert!(warnings.iter().any(|w| w.remedy == remedy), "{warnings:?}");
+    assert!(!format!("{warnings:?}").contains(TOKEN));
+}
+
+#[test]
+fn removing_a_vault_deletes_its_own_token_and_leaves_the_hosts() {
+    let recorder = HttpRecorder::start(RecorderAnswer::Challenge);
+    let (phone, vault) = phone_with_origin(recorder.url("me/vault.git"));
+    save_remote_token(phone.roots(), RECORDER_HOST.into(), HOSTS_TOKEN.into()).unwrap();
+    vault.save_token(TOKEN.into()).unwrap();
+    drop(vault);
+
+    remove_vault(phone.roots(), VAULT.into(), true, true).unwrap();
+
+    assert!(vault_token_hosts(&phone.dirs).is_empty());
+    assert_eq!(remote_token_hosts(phone.roots()).unwrap(), [RECORDER_HOST]);
 }

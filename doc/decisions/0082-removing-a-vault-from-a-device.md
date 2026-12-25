@@ -47,6 +47,8 @@ bindings export it as `remove_vault`. The CLI's `vault remove` is unchanged.
   be read as a repository, so the retry isn't refused as uncommitted changes.
 - **The saved token for the remote's host is left alone.** Other vaults may
   use the same host, and the bindings already have `remove_remote_token`.
+  The vault's own tokens are removed
+  ([ADR-0088](0088-per-vault-tokens.md)).
 - **The vault's write lock is held throughout,** so no write is half done
   underneath.
 

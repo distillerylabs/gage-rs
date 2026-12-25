@@ -61,12 +61,13 @@ be protected as described in [What the app must protect](#what-the-app-must-prot
 ```swift
 // A new vault. `remote` is set as origin, not pushed to: sync publishes it.
 let made = try initVault(roots: roots, name: "personal", device: "alice-iphone",
-                         remote: url, withRecoveryKey: true, prompter: prompter)
+                         remote: url, token: nil, withRecoveryKey: true, prompter: prompter)
 // Deliver made.recoveryKey to the person now. gage keeps no copy.
 _ = try made.vault.sync(prompter: prompter)
 
 // An existing vault. Cloning grants no access.
-let cloned = try cloneVault(roots: roots, name: "personal", url: url, device: "alice-iphone")
+let cloned = try cloneVault(roots: roots, name: "personal", url: url,
+                            device: "alice-iphone", token: nil)
 if !cloned.holdsIdentity {
     let request = try cloned.vault.enroll(device: "alice-iphone", ttlSeconds: nil, prompter: prompter)
     // Show request.code. Someone who can already read the vault approves it.
@@ -115,9 +116,38 @@ To test a token before relying on it, `checkRemoteToken(roots:url:token:)`
 Settings) asks the host and returns `.readWrite`, or `.readOnly` for a token
 that can fetch but not push. A token passed in is tried and **not stored**,
 so check a new one first and save it only if it works. Pass `nil` to check
-the stored one. A refused token throws `LockedOrAuth` with the `authLogin`
-remedy, and an unreachable host throws `Unreachable`. Nothing is fetched or
+the stored one (for a vault, its own if it has one, else its host's). A
+refused token throws `LockedOrAuth` with the `authLogin` remedy, or
+`authLoginVault` when the vault's stored token is the one refused, and an unreachable host throws `Unreachable`. Nothing is fetched or
 pushed ([ADR-0080](../../doc/decisions/0080-remote-access-check.md)).
+
+### A token for one vault
+
+A token limited to one repository can't serve two vaults on a host, so a
+vault can have its own, used instead of the host's
+([ADR-0088](../../doc/decisions/0088-per-vault-tokens.md)).
+
+```swift
+_ = try vault.checkRemoteToken(token: token)   // tried, not stored
+try vault.saveToken(token: token)              // for this vault only
+let own = try vault.hasOwnToken()
+try vault.removeToken()                        // back to the host's
+```
+
+`saveToken` doesn't test the token, and throws `Usage` if the vault's remote
+is never sent one. `hasOwnToken` is about the current remote's host;
+`removeToken` forgets the vault's tokens for every host. As for hosts,
+**nothing returns a stored token**, and `remoteTokenHosts` lists host tokens
+only.
+
+When joining or creating a vault there is no `Vault` yet, so pass `token:`
+to `cloneVault` or `initVault`. It is stored for that vault only, and a
+failed call stores nothing. `initVault` doesn't contact the remote; the
+first `sync` sends the token. If the vault is made but the token can't be
+written, `initVault` still returns it, with its recovery key, and `warn`
+gets the `authLoginVault` remedy.
+
+If a vault's own token is refused, the host's is not tried in its place.
 
 ### Removing a vault
 
@@ -137,8 +167,10 @@ do {
 
 `removeVault` deletes `<data>/vaults/<name>`, the vault's trust record,
 this device's identity file when `deleteIdentity` is true, and then the
-registration. It contacts nothing, changes nothing on the remote, and leaves
-the saved token for the remote's host alone: other vaults may use it.
+registration. It contacts nothing and changes nothing on the remote. It
+deletes the vault's own token, unless another registration has the same
+vault, and leaves the saved token for the remote's host alone: other vaults
+may use it.
 
 It throws `Conflict` and removes nothing when something exists only on this
 device: no remote (remedy `.setRemote`), commits never pushed as of the last
@@ -208,6 +240,7 @@ suggestion.
 |---|---|
 | `.authLogin(host:)` | the remote refused access; store a token for `host` |
 | `.authLoginAgain(host:)` | the stored token's file permissions are too loose; store it again |
+| `.authLoginVault(vault:host:)` | the vault's own token was refused, or its file is too loose; save a new one with `saveToken`, or `removeToken` |
 | `.enrollOrRecover` | this device has no identity for the vault; enroll, or use the recovery key |
 | `.sync`, `.syncAgain` | sync, or sync again |
 | `.recipientVerify`, `.recipientRepair` | the vault's recipient files disagree |
@@ -228,7 +261,7 @@ the code.
 | Identity passphrase | only this person, on this device | nowhere: never shown, sent or stored by gage |
 | Enrollment code | this person, then the approver | out of band, over a channel where the approver can tell it came from them; not through the vault's remote. Safe to send, and short-lived. |
 | Recovery key | this person, once | offline, on paper. Not encrypted: it opens everything. |
-| Remote token | nobody, once stored | into `saveRemoteToken`, never back out |
+| Remote token | nobody, once stored | into `saveRemoteToken`, `saveToken`, `cloneVault` or `initVault`, never back out |
 | Entry value or field | this person, on request | on screen, from `reveal` |
 
 Say which one you're asking for at the point you ask.

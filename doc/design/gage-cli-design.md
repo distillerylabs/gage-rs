@@ -1372,9 +1372,9 @@ to resolve, simply won't connect.
 So the supported path is **HTTPS with a token**:
 
 ```
-gage auth login  [--host HOST]     # store a token for a git host
-gage auth status [--host HOST]     # which hosts have a token, and whether it works
-gage auth logout [--host HOST]     # forget it
+gage auth login  [--host HOST | --vault NAME]  # store a token
+gage auth status [--host HOST | --vault NAME]  # which hosts and vaults have one
+gage auth logout [--host HOST | --vault NAME]  # forget it
 ```
 
 This isn't a GitHub decision — it's an SSH one. Every limitation above
@@ -1389,6 +1389,16 @@ giving up far more than the problem required.
   an identity file. Deliberately *not* `$GAGE_CONFIG`, which dotfile
   managers sync by convention — the same reasoning that keeps identity
   files out of it.
+- **A vault can have its own token**, at
+  `$GAGE_STATE/vault-tokens/<vault-id>/<host>`, used instead of the host's
+  ([ADR-0088](../decisions/0088-per-vault-tokens.md)). Without it, the
+  advice below to limit a token to one repository couldn't be followed for
+  two vaults on one host. The lookup is the vault's token, then the host's,
+  then anonymous. Only an absent or empty vault token falls back: trying
+  the host's after a refusal would hide an expired token and send a broader
+  credential than was chosen for the vault. `gage clone` and
+  `gage init --remote` take `--vault-token`, since both contact the remote
+  before `auth login --vault` could name the vault.
 - **Scope the token as narrowly as the host allows.** On GitHub that
   means a fine-grained PAT limited to the vault's repository, not a
   classic `repo`-scoped one that reaches every repository you own.
@@ -1412,8 +1422,8 @@ giving up far more than the problem required.
   one; a read-only one is stored with a warning, since syncing still pulls;
   an unreachable host stores it unchecked, since logging in is local.
 - **An expired token fails legibly.** PATs expire; when one does, `gage`
-  says so and names `gage auth login`, rather than surfacing a bare 403
-  from the transport layer.
+  says so and names `gage auth login` (with `--vault` for a vault's own),
+  rather than surfacing a bare 403 from the transport layer.
 - **`gage init --remote` solicits a token inline rather than sending you
   to `gage auth login` separately.** If the remote's host is an HTTP(S)
   one with no token stored yet, `init` asks for it at the same masked
@@ -1637,8 +1647,10 @@ gage init <name> [--dir PATH] [--remote URL] [--type git]
     prompt `gage auth login` uses before it tries to publish (see "Remote
     authentication" above) — leaving that prompt blank tries the push
     anonymously, same as if --remote had pointed at a public repository.
+    --vault-token asks instead for a token stored for this vault only,
+    whatever is stored for the host.
 
-gage clone <remote-url> [--name NAME] [--dir PATH]
+gage clone <remote-url> [--name NAME] [--dir PATH] [--vault-token]
 
     Clones an existing vault: for the git type, a git clone, followed by
     reading .gage/config.toml to learn the vault's default method, which
@@ -1951,17 +1963,16 @@ disappear, if a second vault type showed up. Today that's these:
 ```
 gage git set-remote <name> <url>     # sets/changes the git remote (origin) — see below
 
-gage auth login  [--host HOST]       # store a token for a git host — see
-gage auth status [--host HOST]       # "Remote authentication" above
-gage auth logout [--host HOST]
+gage auth login  [--host HOST | --vault NAME]   # store a token — see
+gage auth status [--host HOST | --vault NAME]   # "Remote authentication"
+gage auth logout [--host HOST | --vault NAME]   # above
 ```
 
 `auth` is namespaced here rather than at the top level because a token
 for a git host is exactly the kind of thing that has no meaning under a
 different backing store — a future type would authenticate its own way,
-or not at all. It's also per-*host*, not per-vault: two vaults on the
-same host share one token, and `--host` defaults to the host of the
-current vault's `origin`.
+or not at all. A token is stored per *host*, which `--host` defaults to
+from the current vault's `origin`, or for one vault with `--vault`.
 
 `--remote` on `init` is optional — a vault can start local-only (no sync
 until you're ready) and gain a remote later, e.g. after creating an empty
