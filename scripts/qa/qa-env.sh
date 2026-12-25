@@ -9,8 +9,9 @@
 #
 # A persona is a person on their own machine: its own HOME and XDG roots,
 # so its config, identities, trust cache and locks are its own. Personas
-# share vaults only through bare git repositories under $QA_S/remotes,
-# which are local paths: no token, no network.
+# share vaults only through bare git repositories under $QA_S/remotes, by
+# local path, or over HTTPS from a loopback host that takes access tokens
+# (https_host). Nothing leaves the machine.
 #
 # Nothing here reads or writes the real ~/.config/gage, ~/.local/share/gage
 # or ~/.local/state/gage. Every gage process gets the persona's roots.
@@ -38,6 +39,9 @@ QA_STEP_SKIPPED=0
 QA_N=0
 QA_FAILS=0
 QA_PASSES=0
+
+# The certificate personas trust, set by https_host.
+QA_CERT=""
 
 # What the last `g`/`as` produced.
 OUT=""
@@ -95,6 +99,7 @@ _persona_env() {
         "LANG=C.UTF-8" \
         "TERM=dumb" \
         "EDITOR=$QA_DIR/editor-sed.sh"
+    if [[ -n "$QA_CERT" ]]; then printf 'SSL_CERT_FILE=%s\n' "$QA_CERT"; fi
 }
 
 # _redact <text>: the text with every persona passphrase masked.
@@ -296,6 +301,96 @@ bare_remote() {
     local r="$QA_S/remotes/$1.git"
     git init -q --bare -b main "$r"
     printf '%s' "$r"
+}
+
+# https_host: start this scenario's HTTPS git host (https-git-server.py). It
+# serves the bare repos under $QA_S/remotes to tokens given a grant, and
+# every persona trusts its throwaway certificate from here on, through
+# SSL_CERT_FILE. Sets HTTPS_URL, and HTTPS_LOCALHOST_URL for the same server
+# under another host name. Not for a subshell: it stops when the scenario
+# exits. A host that can't start ends the scenario as a failure.
+https_host() {
+    local d="$QA_S/https" i
+    mkdir -p "$d"
+    : >"$d/grants.tsv"
+    : >"$d/requests.log"
+    # A config file rather than -addext, which older LibreSSL lacks.
+    printf '%s\n' '[req]' 'distinguished_name = dn' 'x509_extensions = ext' 'prompt = no' \
+        '[dn]' 'CN = gage QA' '[ext]' 'subjectAltName = IP:127.0.0.1, DNS:localhost' \
+        'basicConstraints = critical, CA:TRUE' >"$d/cert.cnf"
+    openssl req -x509 -newkey rsa:2048 -nodes -days 2 -config "$d/cert.cnf" \
+        -keyout "$d/key.pem" -out "$d/cert.pem" 2>"$d/openssl.log" ||
+        _https_failed "making a certificate failed (is openssl installed?)" "$d/openssl.log"
+    python3 "$QA_DIR/https-git-server.py" "$QA_S/remotes" "$d" "$d/cert.pem" "$d/key.pem" \
+        >"$d/server.log" 2>&1 </dev/null &
+    QA_HTTPS_PID=$!
+    trap 'kill "$QA_HTTPS_PID" 2>/dev/null' EXIT
+    for ((i = 0; i < 300; i++)); do
+        [[ -s "$d/port" ]] && break
+        kill -0 "$QA_HTTPS_PID" 2>/dev/null || break
+        sleep 0.1
+    done
+    if [[ ! -s "$d/port" ]]; then
+        kill -0 "$QA_HTTPS_PID" 2>/dev/null &&
+            _https_failed "the HTTPS git host was not listening after 30s" "$d/server.log"
+        _https_failed "the HTTPS git host exited (is python3 installed?)" "$d/server.log"
+    fi
+    QA_CERT="$d/cert.pem"
+    HTTPS_URL="https://127.0.0.1:$(cat "$d/port")"
+    HTTPS_LOCALHOST_URL="https://localhost:$(cat "$d/port")"
+    requests_mark
+}
+
+_https_failed() {
+    _record 1 "$1" "$(cat "$2")"
+    finish
+    exit 1
+}
+
+# https_remote <name>: an empty bare repo on the HTTPS host, echoing its URL.
+# Its path is still $QA_S/remotes/<name>.git.
+https_remote() {
+    bare_remote "$1" >/dev/null
+    printf '%s/%s.git' "$HTTPS_URL" "$1"
+}
+
+# grant <label> <token> <repo|*> <rw|ro>: let a token at a repository. The
+# label is what the request log calls it.
+grant() { printf '%s\t%s\t%s\t%s\n' "$@" >>"$QA_S/https/grants.tsv"; }
+
+# revoke <label>: the host refuses that token from now on.
+revoke() {
+    local f="$QA_S/https/grants.tsv"
+    awk -F'\t' -v OFS='\t' -v l="$1" '$1 == l { $4 = "revoked" } 1' "$f" >"$f.new" && mv "$f.new" "$f"
+}
+
+# requests_mark: expect_request and expect_no_request look only at requests
+# made after this.
+requests_mark() { QA_REQUESTS_FROM=$(($(wc -l <"$QA_S/https/requests.log") + 1)); }
+
+_requests() { tail -n "+$QA_REQUESTS_FROM" "$QA_S/https/requests.log"; }
+
+# expect_request / expect_no_request <ERE>: a request since the mark matches,
+# as "<label> <method> <repo> <service> <status>".
+expect_request() {
+    grep -Eq -- "$1" <<<"$(_requests)"
+    _record $? "a request ~ /$1/" "$(_requests)"
+}
+expect_no_request() {
+    ! grep -Eq -- "$1" <<<"$(_requests)"
+    _record $? "no request ~ /$1/" "$(_requests)"
+}
+
+# expect_nowhere <token>...: no token is in any persona's config or data
+# (vaults and their history included), or in anything a command printed.
+# Run it last: it looks at the whole scenario.
+expect_nowhere() {
+    local t d dirs=("$QA_S/out")
+    for d in "$QA_S"/*/config "$QA_S"/*/data; do [[ -d "$d" ]] && dirs+=("$d"); done
+    for t in "$@"; do
+        ! grep -rqF -- "$t" "${dirs[@]}"
+        _record $? "token ...${t: -6} is in no config, data or output" "$(grep -rlF -- "$t" "${dirs[@]}")"
+    done
 }
 
 # vault_dir <persona> <vault>: where gage put that persona's clone.

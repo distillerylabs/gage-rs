@@ -18,9 +18,12 @@ You do not fix anything: you never edit files under `crates/`, `doc/` or
   and XDG roots under `$QA/s/<scenario>/<persona>/`. Never run
   `target/debug/gage` bare, and never set `XDG_*` or `HOME` yourself: a
   bare run reads and writes the user's real `~/.config/gage`.
-- Remotes are bare repos on local paths (`bare_remote <name>`). No
-  network, ever: no https/ssh remotes, no `auth login` against a real
-  host, no DNS. "Unreachable" is a path that doesn't exist.
+- Remotes are bare repos on local paths (`bare_remote <name>`), or the same
+  behind the harness's loopback HTTPS host, which takes access tokens
+  (`https_host`, `https_remote`, `grant`, `revoke`; see "HTTPS remotes and
+  access tokens" in `scripts/qa/README.md`). No network beyond that, ever:
+  no other https or ssh remotes, no `auth login` against a real host, no
+  DNS. "Unreachable" is a path that doesn't exist.
 - Write everything (scratch scenarios, notes, the report) under `$QA`.
   The only repo file you may create is a new scenario under
   `scripts/qa/scenarios/`, and only when asked to extend the catalog.
@@ -72,6 +75,10 @@ that sources the harness, so it can be replayed. Good targets:
   `recovery enroll`, a hand-edited or merged `.gage/config.toml`), a
   `format_version` changed in place, `vault import` interrupted part way,
   and an import whose source changes underneath it.
+- **Access tokens** (`17-https-host-token.sh`, `18-https-vault-tokens.sh`
+  are the main paths). Change a grant between two commands, mix vaults with
+  and without their own token, and read which token each request carried
+  from `$QA_S/https/requests.log`.
 - **Security invariants.** These are never acceptable to break, whatever
   the docs say:
   - No plaintext title, value or field ever lands in the vault tree, in
@@ -84,6 +91,8 @@ that sources the harness, so it can be replayed. Good targets:
     sync conflict menu.
   - Identity files and tokens are never inside a vault or `$GAGE_CONFIG`,
     and are mode 0600.
+  - A token goes only to the host it was stored for, and the host's token is
+    never sent in place of a vault's own that was refused.
   - A format 4 vault never holds or encrypts to a classic key, and
     `vault import` never changes its source vault.
 

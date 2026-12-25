@@ -22,7 +22,7 @@ concurrency:
 
 # Black-box QA of the built binary (scripts/qa/README.md): several personas,
 # each its own HOME and XDG roots, sharing vaults through bare repos on local
-# paths. Offline. Linux and macOS only: the harness is bash plus expect, and
+# paths or behind a loopback HTTPS host (python3 and openssl, on both images). Linux and macOS only: the harness is bash plus expect, and
 # Windows support is tracked separately (#104).
 jobs:
   qa:

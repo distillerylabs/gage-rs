@@ -52,9 +52,10 @@ host's token, exactly as today.
 | M0 [#283](https://github.com/distillerylabs/gage-rs/issues/283) | [m0-library.md](m0-library.md): storage, lookup, clone, removal, ADR and spec | **Opus** | parent branch | `[~]` |
 | M1 [#284](https://github.com/distillerylabs/gage-rs/issues/284) | [m1-cli.md](m1-cli.md): `auth --vault`, `--vault-token`, `vault remove` | Sonnet | M0 | `[~]` |
 | M2 [#285](https://github.com/distillerylabs/gage-rs/issues/285) | [m2-bindings-docs-qa.md](m2-bindings-docs-qa.md): bindings, user docs, QA | Sonnet | M1 | `[~]` |
+| M3 [#294](https://github.com/distillerylabs/gage-rs/issues/294) | [m3-qa-https.md](m3-qa-https.md): QA against an HTTPS host with tokens | Sonnet | M2 | `[~]` |
 
 Opus for M0: it decides which credential goes to which host, and undoes a
-stored credential when a clone fails. M1 and M2 follow existing patterns.
+stored credential when a clone fails. M1 to M3 follow existing patterns.
 
 ## Acceptance criteria (overall)
 
@@ -68,10 +69,10 @@ stored credential when a clone fails. M1 and M2 follow existing patterns.
 ## Process notes
 
 - Branches form a stack that merges into `main`: `main` ←
-  `282-per-vault-tokens` (these docs) ← M0 ← M1 ← M2.
+  `282-per-vault-tokens` (these docs) ← M0 ← M1 ← M2 ← M3.
 - Each milestone is written tests-first and stops for review. Its doc's test
   list is its definition of done.
-- After M2, check by hand on GitHub with two private repositories and a
+- After M3, check by hand on GitHub with two private repositories and a
   fine-grained token for each: log in to each vault and sync both; log one
   out and see `status` report the host's token; clone with `--vault-token`
   when the host's token can't read that repository.
