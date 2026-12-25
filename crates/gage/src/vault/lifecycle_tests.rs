@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use crate::error::{ErrorKind, HasKind};
-use crate::gittest::{self, BareRemote};
+use crate::gittest::{self, Answer, BareRemote, HttpRecorder};
 use crate::prompter::{FakePrompter, PromptError};
 use crate::recovery::RECOVERY_DEVICE_LABEL;
 use crate::storage::config::{self, Global, RegistryError};
@@ -15,6 +15,7 @@ use crate::storage::identityfile::{self, UnlockError};
 use crate::storage::paths;
 use crate::storage::vaultconfig::{self, UnlockMethod, VaultId, VaultType};
 use crate::storage::xdgpaths::Dirs;
+use crate::sync::remoteauth::{self, VaultScope};
 use crate::testsupport::fast_scrypt;
 use crate::trust::recipient;
 #[cfg(unix)]
@@ -983,4 +984,239 @@ fn init_at_classic_makes_a_v3_vault() {
         made.vault.unlock(&passphrase()).unwrap().kind(),
         crate::crypto::KeyKind::Classic
     );
+}
+
+// --- Vault::clone_remote_with_token (ADR-0088) --------------------------------
+
+const TOKEN: &str = "tok_do_not_print_me";
+const HOST: &str = "127.0.0.1";
+
+/// `remote` behind a host that lets only `TOKEN` in, and the spec for a
+/// clone of it.
+fn behind_token(m: &Machine, remote: &BareRemote) -> (HttpRecorder, CloneSpec) {
+    let recorder = HttpRecorder::start(Answer::Serve {
+        token: TOKEN.into(),
+        repo: remote.path().into(),
+    });
+    let spec = CloneSpec {
+        url: recorder.url("me/vault.git"),
+        ..clone_spec(m, remote)
+    };
+    (recorder, spec)
+}
+
+fn own_token(m: &Machine, id: &VaultId) -> Option<String> {
+    let vault = VaultScope {
+        id: id.clone(),
+        name: NAME.into(),
+    };
+    match remoteauth::load_for_vault(&m.dirs, &vault, HOST) {
+        Ok(token) => Some(token.to_string()),
+        Err(remoteauth::Error::NoToken { .. }) => None,
+        Err(e) => panic!("{e}"),
+    }
+}
+
+/// Runs `check` on a machine where the vault id has no token yet, and on
+/// one where it has: what a failed clone must leave as it was.
+fn with_and_without_an_earlier_token(id: &VaultId, check: impl Fn(&Rc<Machine>)) {
+    for earlier in [None, Some("tok_earlier")] {
+        let m = Rc::new(Machine::new());
+        if let Some(token) = earlier {
+            remoteauth::save_for_vault(&m.dirs, id, HOST, token).unwrap();
+        }
+        check(&m);
+        assert_eq!(own_token(&m, id).as_deref(), earlier);
+        assert_eq!(
+            remoteauth::vault_tokens(&m.dirs).unwrap().len(),
+            usize::from(earlier.is_some())
+        );
+    }
+}
+
+#[test]
+fn a_clone_with_a_token_sends_it_and_stores_it_for_the_new_vault_only() {
+    let (_first, remote, id) = published();
+    let m = Machine::new();
+    let (recorder, spec) = behind_token(&m, &remote);
+    // Refused if it were sent: the given token replaces it.
+    remoteauth::save(&m.dirs, HOST, "tok_the_hosts").unwrap();
+
+    let cloned =
+        Vault::clone_remote_with_token(&m.dirs, &spec, Some(" tok_do_not_print_me\n")).unwrap();
+
+    assert_eq!(cloned.vault.id, id);
+    assert_eq!(own_token(&m, &id).as_deref(), Some(TOKEN));
+    assert_eq!(
+        remoteauth::vault_tokens(&m.dirs).unwrap(),
+        [(id, HOST.to_string())]
+    );
+    assert_eq!(
+        *remoteauth::load(&m.dirs, HOST).unwrap(),
+        "tok_the_hosts",
+        "the host's own token was changed"
+    );
+    // And the vault, as registered, goes on using it.
+    let global = m.global();
+    let entry = global.entry(NAME).unwrap();
+    Vault::from_registration(&m.dirs, NAME, entry)
+        .unwrap()
+        .pull()
+        .unwrap();
+    let want = gittest::basic("gage", TOKEN);
+    let sent = recorder.authorizations();
+    assert!(
+        sent.len() > 1 && sent.iter().all(|a| *a == want),
+        "{sent:?}"
+    );
+    assert!(!format!("{spec:?} {cloned:?} {global:?}").contains(TOKEN));
+}
+
+#[test]
+fn a_clone_without_a_token_uses_the_hosts_and_stores_none() {
+    let (_first, remote, _id) = published();
+    let m = Machine::new();
+    let (_recorder, spec) = behind_token(&m, &remote);
+    remoteauth::save(&m.dirs, HOST, TOKEN).unwrap();
+
+    Vault::clone_remote(&m.dirs, &spec).unwrap();
+
+    assert!(remoteauth::vault_tokens(&m.dirs).unwrap().is_empty());
+}
+
+#[test]
+fn a_refused_clone_token_changes_nothing_and_suggests_no_host_login() {
+    let (_first, remote, id) = published();
+    with_and_without_an_earlier_token(&id, |m| {
+        let (recorder, spec) = behind_token(m, &remote);
+        // The host's token would be let in; it must not be tried.
+        remoteauth::save(&m.dirs, HOST, TOKEN).unwrap();
+
+        let err = Vault::clone_remote_with_token(&m.dirs, &spec, Some("tok_wrong")).unwrap_err();
+
+        assert!(matches!(err, CloneError::Git(_)), "{err:?}");
+        assert_eq!(err.kind(), ErrorKind::LockedOrAuth);
+        assert_eq!(err.remedy(), None, "{err}");
+        assert!(!format!("{err} {err:?}").contains("tok_wrong"), "{err:?}");
+        assert_eq!(
+            recorder.authorizations(),
+            [gittest::basic("gage", "tok_wrong")]
+        );
+        assert!(!spec.path.exists());
+        assert!(!paths::global_config_file(&m.dirs).exists());
+    });
+}
+
+#[test]
+fn an_unsupported_format_leaves_the_stored_token_as_it_was() {
+    let (_first, remote, id) = published();
+    let other = gittest::Device::clone(remote.path());
+    let raw = other.read(".gage/config.toml");
+    let current = format!("format_version = {}", vaultconfig::CREATE_FORMAT_VERSION);
+    assert!(raw.contains(&current), "{raw}");
+    other.write_commit_push(
+        ".gage/config.toml",
+        &raw.replace(&current, "format_version = 99"),
+        "a newer gage wrote this vault",
+    );
+    with_and_without_an_earlier_token(&id, |m| {
+        let (_recorder, spec) = behind_token(m, &remote);
+        let err = Vault::clone_remote_with_token(&m.dirs, &spec, Some(TOKEN)).unwrap_err();
+        assert!(matches!(err, CloneError::Config(_)), "{err:?}");
+        assert!(!spec.path.exists());
+    });
+}
+
+#[test]
+fn a_name_taken_while_cloning_leaves_the_stored_token_as_it_was() {
+    let (_first, remote, id) = published();
+    with_and_without_an_earlier_token(&id, |m| {
+        let (_recorder, spec) = behind_token(m, &remote);
+        let (racer, taken) = (Rc::clone(m), spec.name.clone());
+        let _hook = hooks::before_registering(move || racer.preregister(&taken));
+
+        let err = Vault::clone_remote_with_token(&m.dirs, &spec, Some(TOKEN)).unwrap_err();
+
+        assert!(matches!(err, CloneError::Registry(_)), "{err:?}");
+        assert!(!spec.path.exists());
+    });
+}
+
+// The registration fails as it is saved, once the token is stored: the one
+// failure that has a token to undo.
+#[cfg(unix)]
+#[test]
+fn a_failed_registry_save_puts_the_earlier_token_back() {
+    let (_first, remote, id) = published();
+    with_and_without_an_earlier_token(&id, |m| {
+        let (_recorder, spec) = behind_token(m, &remote);
+        std::fs::create_dir_all(&m.dirs.config).unwrap();
+        let Some(_ro) = read_only(&m.dirs.config) else {
+            return;
+        };
+
+        let err = Vault::clone_remote_with_token(&m.dirs, &spec, Some(TOKEN)).unwrap_err();
+
+        assert!(matches!(err, CloneError::SaveRegistry(_)), "{err:?}");
+        assert!(!spec.path.exists());
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn a_token_that_cant_be_stored_undoes_the_clone() {
+    let (_first, remote, _id) = published();
+    let m = Machine::new();
+    let (_recorder, spec) = behind_token(&m, &remote);
+    let root = paths::vault_tokens_root(&m.dirs);
+    std::fs::create_dir_all(&root).unwrap();
+    let Some(_ro) = read_only(&root) else {
+        return;
+    };
+
+    let err = Vault::clone_remote_with_token(&m.dirs, &spec, Some(TOKEN)).unwrap_err();
+
+    assert!(matches!(err, CloneError::Token(_)), "{err:?}");
+    assert!(!spec.path.exists());
+    assert!(m.global().vaults.is_empty());
+}
+
+#[test]
+fn a_token_for_a_remote_never_sent_one_is_refused_before_anything_is_made() {
+    let (_first, remote, _id) = published();
+    let m = Machine::new();
+    for url in [
+        remote.path().to_str().unwrap(),
+        "git@github.com:me/vault.git",
+        "ssh://git@git.example.com/me/vault.git",
+        "http://git.example.com/me/vault.git",
+    ] {
+        let spec = CloneSpec {
+            url: url.into(),
+            ..clone_spec(&m, &remote)
+        };
+        let err = Vault::clone_remote_with_token(&m.dirs, &spec, Some(TOKEN)).unwrap_err();
+        assert!(
+            matches!(err, CloneError::NotTokenRemote { .. }),
+            "{url}: {err:?}"
+        );
+        assert_eq!(err.kind(), ErrorKind::Usage, "{url}");
+        assert!(!err.to_string().contains(TOKEN), "{err}");
+        assert!(!spec.path.exists(), "{url}");
+        assert!(!m.dirs.state.exists() && !m.dirs.config.exists(), "{url}");
+    }
+}
+
+#[test]
+fn an_empty_clone_token_is_refused_before_connecting() {
+    let (_first, remote, _id) = published();
+    let m = Machine::new();
+    let (recorder, spec) = behind_token(&m, &remote);
+    let err = Vault::clone_remote_with_token(&m.dirs, &spec, Some(" \n")).unwrap_err();
+    assert!(
+        matches!(err, CloneError::Token(remoteauth::Error::EmptyToken)),
+        "{err:?}"
+    );
+    assert!(recorder.requests().is_empty());
+    assert!(!spec.path.exists());
 }

@@ -29,6 +29,19 @@ same change:
    generator kept in the tree, and its own `format_v<N>_*` tests.
 4. **An ADR** that records the change and its migration.
 
+**One exception: a new kind of file in this device's local state.** It
+amends the current spec in place, with an ADR and no bump, when all of these
+hold ([ADR-0088](../decisions/0088-per-vault-tokens.md)):
+
+- The file is never committed, and nothing in a vault refers to it.
+- No existing artifact changes, in a vault or in local state.
+- A gage that doesn't know the file still reads and writes every vault
+  correctly, and a gage that does behaves as before when it is absent.
+
+`format_version` is a property of a vault, so a bump for such a file would
+refuse vaults that haven't changed. The `format_v<N>_*` tests and fixtures
+stay unedited.
+
 Some things are never format changes: help text, error wording, exit
 codes, and the writer's choice of TOML or YAML whitespace, quoting or
 scalar style. [v3.md](v3.md) lists them.

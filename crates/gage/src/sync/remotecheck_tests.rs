@@ -124,6 +124,8 @@ fn a_refused_candidate_is_an_auth_error_that_never_shows_it() {
     assert_eq!(remote_kind(&err), Some(Kind::Auth), "{err}");
     assert_eq!(err.kind(), ErrorKind::LockedOrAuth);
     assert!(!format!("{err} {err:?}").contains("tok_wrong"), "{err:?}");
+    // As every refused fetch has it (ADR-0080).
+    assert_eq!(err.remedy(), Some(Remedy::AuthLogin { host: HOST.into() }));
 }
 
 #[test]
@@ -225,4 +227,69 @@ fn a_vault_without_a_remote_says_to_set_one() {
     assert!(matches!(err, CheckError::NoRemote { .. }), "{err:?}");
     assert_eq!(err.kind(), ErrorKind::Usage);
     assert_eq!(err.remedy(), Some(Remedy::SetRemote));
+}
+
+// --- a vault's own token (ADR-0088) -------------------------------------------
+
+const OWN: &str = "tok_this_vaults_own";
+
+fn save_own(v: &SyncVault, token: &str) {
+    remoteauth::save_for_vault(v.vault.dirs(), &v.vault.id, HOST, token).unwrap();
+}
+
+#[test]
+fn a_vault_check_with_no_candidate_tests_the_token_a_sync_would_send() {
+    let recorder = HttpRecorder::start(Answer::Grant {
+        token: OWN.into(),
+        push: true,
+    });
+    let v = vault_at(&recorder.url("me/vault.git"));
+    remoteauth::save(v.vault.dirs(), HOST, TOKEN).unwrap();
+    save_own(&v, OWN);
+
+    assert_eq!(v.vault.check_remote(None).unwrap(), Access::ReadWrite);
+
+    let own = gittest::basic("gage", OWN);
+    let sent = recorder.authorizations();
+    assert!(
+        !sent.is_empty() && sent.iter().all(|a| *a == own),
+        "{sent:?}"
+    );
+}
+
+#[test]
+fn a_vault_check_of_a_refused_own_token_names_the_vault_and_stops_there() {
+    // It would accept the host's token, if that were ever sent.
+    let recorder = grant(true);
+    let v = vault_at(&recorder.url("me/vault.git"));
+    remoteauth::save(v.vault.dirs(), HOST, TOKEN).unwrap();
+    save_own(&v, OWN);
+
+    let err = v.vault.check_remote(None).unwrap_err();
+
+    assert_eq!(remote_kind(&err), Some(Kind::Auth), "{err}");
+    assert_eq!(
+        err.remedy(),
+        Some(Remedy::AuthLoginVault {
+            vault: v.vault.name.clone(),
+            host: HOST.into()
+        })
+    );
+    assert_eq!(recorder.authorizations(), [gittest::basic("gage", OWN)]);
+}
+
+#[test]
+fn a_candidate_replaces_a_vaults_own_token_for_the_check_only() {
+    let recorder = grant(true);
+    let v = vault_at(&recorder.url("me/vault.git"));
+    save_own(&v, OWN);
+
+    v.vault.check_remote(Some(TOKEN)).unwrap();
+
+    let sent = recorder.authorizations();
+    assert!(!sent.contains(&gittest::basic("gage", OWN)), "{sent:?}");
+    assert_eq!(
+        remoteauth::vault_tokens(v.vault.dirs()).unwrap(),
+        [(v.vault.id.clone(), HOST.to_string())]
+    );
 }

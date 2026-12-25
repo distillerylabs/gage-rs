@@ -8,8 +8,9 @@ use std::time::{Duration, Instant};
 
 use super::{Error, ORIGIN, fail, has_remote, isolate, open, require_clean_work_tree};
 use crate::error::Remedy;
+use crate::storage::vaultconfig::VaultId;
 use crate::storage::xdgpaths::Dirs;
-use crate::sync::remoteauth::{self, Method};
+use crate::sync::remoteauth::{self, Method, TokenSource, VaultScope};
 use crate::sync::syncerr::{self, Kind};
 
 /// How long one fetch, push or clone may take before it is abandoned as
@@ -40,11 +41,12 @@ pub const REDIRECTS: git2::RemoteRedirect = if cfg!(windows) {
 pub(super) const REDIRECTS_CONFIG: &str = if cfg!(windows) { "false" } else { "initial" };
 
 /// What a remote operation needs beyond the repository: where tokens are
-/// stored, and how long it may take. Every operation starts its own
+/// stored, whose to use, and how long it may take. Every operation starts its own
 /// deadline from `timeout`.
 #[derive(Debug, Clone)]
 pub struct RemoteOptions {
     dirs: Dirs,
+    vault: Option<VaultScope>,
     timeout: Duration,
 }
 
@@ -52,8 +54,25 @@ impl RemoteOptions {
     pub fn new(dirs: &Dirs) -> RemoteOptions {
         RemoteOptions {
             dirs: dirs.clone(),
+            vault: None,
             timeout: REMOTE_OP_TIMEOUT,
         }
+    }
+
+    /// The same options for one vault's operations, which use its own token
+    /// where it has one (ADR-0088). `name` is only for saying which vault
+    /// to log in to.
+    pub fn for_vault(mut self, id: &VaultId, name: &str) -> RemoteOptions {
+        self.vault = Some(VaultScope {
+            id: id.clone(),
+            name: name.to_string(),
+        });
+        self
+    }
+
+    /// What an operation on `url` with these options offers it.
+    pub(crate) fn method(&self, url: &str) -> Result<Method, remoteauth::Error> {
+        remoteauth::method(&self.dirs, url, self.vault.as_ref())
     }
 
     /// The same options with another per-operation timeout. Tests use
@@ -104,7 +123,7 @@ pub fn fetch(dir: &Path, opts: &RemoteOptions) -> Result<bool, Error> {
         .find_remote(ORIGIN)
         .map_err(fail("reading origin in", dir))?;
     let url = remote.url().unwrap_or_default().to_string();
-    let method = remoteauth::method(&opts.dirs, &url)?;
+    let method = opts.method(&url)?;
     let op = Op::new(&method, &url, opts.timeout);
     let mut fetch = git2::FetchOptions::new();
     fetch
@@ -131,7 +150,7 @@ pub fn push(dir: &Path, opts: &RemoteOptions) -> Result<bool, Error> {
         .find_remote(ORIGIN)
         .map_err(fail("reading origin in", dir))?;
     let url = remote.url().unwrap_or_default().to_string();
-    let method = remoteauth::method(&opts.dirs, &url)?;
+    let method = opts.method(&url)?;
     let op = Op::new(&method, &url, opts.timeout);
     let mut push = git2::PushOptions::new();
     push.remote_callbacks(op.callbacks())
@@ -157,6 +176,17 @@ pub fn push(dir: &Path, opts: &RemoteOptions) -> Result<bool, Error> {
 /// pushed into it. Asking the remote what it has costs one round trip on a
 /// once-per-vault operation.
 pub fn clone(url: &str, dir: &Path, opts: &RemoteOptions) -> Result<(), Error> {
+    clone_with(url, dir, None, opts)
+}
+
+/// [`clone`], offering `method` in place of whatever is stored: a token
+/// for a vault whose id isn't known until it is cloned (ADR-0088).
+pub(crate) fn clone_with(
+    url: &str,
+    dir: &Path,
+    method: Option<&Method>,
+    opts: &RemoteOptions,
+) -> Result<(), Error> {
     remoteauth::check_new_remote(url)?;
     isolate();
     // libgit2's `RepoBuilder::clone` refuses a non-empty target before it
@@ -172,7 +202,10 @@ pub fn clone(url: &str, dir: &Path, opts: &RemoteOptions) -> Result<(), Error> {
             ),
         });
     }
-    let method = remoteauth::method(&opts.dirs, url)?;
+    let method = match method {
+        Some(method) => method.clone(),
+        None => opts.method(url)?,
+    };
     let branch = remote_branch(url, &method, opts)?;
     let op = Op::new(&method, url, opts.timeout);
     let classify = &|e| op.fail(e, Direction::Fetch, "cloning into", dir);
@@ -598,7 +631,7 @@ impl<'m> Op<'m> {
         }
         self.offered.set(1);
         match self.method {
-            Method::Token { host, token } => {
+            Method::Token { host, token, .. } => {
                 if !allowed.contains(git2::CredentialType::USER_PASS_PLAINTEXT) {
                     return Err(
                         self.refuse(format!("{host} asked for credentials other than a token"))
@@ -619,7 +652,7 @@ impl<'m> Op<'m> {
 
     /// Turns a failed operation into gage's error: its own deadline and
     /// credential refusals first, then libgit2's error by class and code.
-    /// An auth failure gains the host-naming hint.
+    /// An auth failure gains the hint for the token that was refused.
     fn fail(&self, err: git2::Error, direction: Direction, op: &'static str, dir: &Path) -> Error {
         let classified = if self.timed_out.get() {
             Some(syncerr::Error::new(
@@ -644,8 +677,29 @@ impl<'m> Op<'m> {
             syncerr::classify_fetch(&err)
         };
         match classified {
-            Some(e) => e.annotate_auth(self.method.host()).into(),
+            Some(e) => self.advise(e).into(),
             None => fail(op, dir)(err),
+        }
+    }
+
+    /// Names what fixes a refusal, by whose token was refused: a vault's
+    /// own isn't fixed by the host's, and one a clone is only trying has
+    /// nothing to log in to yet.
+    fn advise(&self, err: syncerr::Error) -> syncerr::Error {
+        match self.method {
+            Method::Token {
+                source: TokenSource::Vault { name },
+                host,
+                ..
+            } if err.kind() == Kind::Auth => err.with_remedy(Remedy::AuthLoginVault {
+                vault: name.clone(),
+                host: host.clone(),
+            }),
+            Method::Token {
+                source: TokenSource::Candidate,
+                ..
+            } => err,
+            _ => err.annotate_auth(self.method.host()),
         }
     }
 }
@@ -660,6 +714,7 @@ mod credential_tests {
         Method::Token {
             host: host.into(),
             token: Zeroizing::new("tok_do_not_print_me".into()),
+            source: TokenSource::Host,
         }
     }
 

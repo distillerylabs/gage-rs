@@ -231,6 +231,15 @@ impl Global {
         Ok(entry)
     }
 
+    /// Whether a registration other than `name` is of the vault `id`, and
+    /// so uses the tokens stored for it (ADR-0088). The answer is the same
+    /// before and after `name` is unregistered.
+    pub fn another_has_id(&self, name: &str, id: &VaultId) -> bool {
+        self.vaults
+            .iter()
+            .any(|(other, entry)| other != name && entry.id.as_ref() == Some(id))
+    }
+
     /// Makes `name`, which must be registered, the current vault.
     pub fn set_default(&mut self, name: &str) -> Result<(), RegistryError> {
         self.entry(name)?;
@@ -632,6 +641,26 @@ mod tests {
             g.unregister("personal").unwrap_err(),
             RegistryError::NotRegistered("personal".into())
         );
+    }
+
+    #[test]
+    fn another_has_id_ignores_the_named_registration_and_unknown_ids() {
+        let id = VaultId::new();
+        let with = |id: Option<&VaultId>| VaultEntry {
+            id: id.cloned(),
+            ..entry("/a")
+        };
+        let mut g = Global::default();
+        g.register("a", with(Some(&id))).unwrap();
+        g.register("none", with(None)).unwrap();
+        g.register("else", with(Some(&VaultId::new()))).unwrap();
+        assert!(!g.another_has_id("a", &id));
+
+        g.register("b", with(Some(&id))).unwrap();
+        assert!(g.another_has_id("a", &id));
+        g.unregister("a").unwrap();
+        assert!(g.another_has_id("a", &id));
+        assert!(!g.another_has_id("b", &id));
     }
 
     #[test]

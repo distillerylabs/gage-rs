@@ -8,12 +8,10 @@
 //! fetched or pushed, and a token passed in is offered and dropped, never
 //! stored. The token goes in and never comes out (ADR-0063).
 
-use zeroize::Zeroizing;
-
 use crate::error::{ErrorKind, HasKind, Remedy};
 use crate::storage::xdgpaths::Dirs;
 use crate::sync::gitrepo::{self, RemoteOptions};
-use crate::sync::remoteauth::{self, Method};
+use crate::sync::remoteauth::{self, TokenSource};
 use crate::vault::Vault;
 
 pub use crate::sync::gitrepo::Access;
@@ -63,44 +61,34 @@ impl HasKind for CheckError {
 /// not part of it, as [`remoteauth::save`] has it. Without one, whatever a
 /// fetch would offer is: the stored token, or nothing.
 pub fn check_remote(dirs: &Dirs, url: &str, token: Option<&str>) -> Result<Access, CheckError> {
-    remoteauth::check_new_remote(url)?;
-    let method = match token {
-        Some(token) => candidate(url, token)?,
-        None => remoteauth::method(dirs, url)?,
-    };
-    Ok(gitrepo::check_access(
-        url,
-        &method,
-        &RemoteOptions::new(dirs),
-    )?)
+    check(url, token, &RemoteOptions::new(dirs))
 }
 
-/// `token` as the method a fetch to `url` would use if it were stored.
-fn candidate(url: &str, token: &str) -> Result<Method, CheckError> {
-    let token = token.trim();
-    if token.is_empty() {
-        return Err(remoteauth::Error::EmptyToken.into());
-    }
-    let host = remoteauth::token_host(url)?;
-    if host.is_empty() {
-        return Err(CheckError::NotTokenRemote {
-            remote: remoteauth::redacted(url),
-        });
-    }
-    Ok(Method::Token {
-        host,
-        token: Zeroizing::new(token.to_string()),
-    })
+fn check(url: &str, token: Option<&str>, opts: &RemoteOptions) -> Result<Access, CheckError> {
+    remoteauth::check_new_remote(url)?;
+    let method = match token {
+        // As the host's, not a `Candidate`: a check that refuses a token
+        // names the host to store one for, stored or not (ADR-0080).
+        Some(token) => remoteauth::unstored(url, token, TokenSource::Host)?.ok_or_else(|| {
+            CheckError::NotTokenRemote {
+                remote: remoteauth::redacted(url),
+            }
+        })?,
+        None => opts.method(url)?,
+    };
+    Ok(gitrepo::check_access(url, &method, opts)?)
 }
 
 impl Vault {
-    /// [`check_remote`] against this vault's origin. Takes no lock and
-    /// reads nothing but the origin's URL, so it can run beside a write.
+    /// [`check_remote`] against this vault's origin. With no `token`, what
+    /// is tested is what a sync of this vault would send: its own token, or
+    /// the host's (ADR-0088). Takes no lock and reads nothing but the
+    /// origin's URL and the token, so it can run beside a write.
     pub fn check_remote(&self, token: Option<&str>) -> Result<Access, CheckError> {
         let url = gitrepo::remote_url(&self.path)?.ok_or_else(|| CheckError::NoRemote {
             vault: self.name.clone(),
         })?;
-        check_remote(self.dirs(), &url, token)
+        check(&url, token, &self.remote_options())
     }
 }
 

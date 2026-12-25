@@ -19,11 +19,11 @@ pub use history::{Revision, head_committer_time, log};
 pub use merge::{
     MergeResult, MergeSide, PendingMerge, merge_remote, merge_remote_unless, prepare_merge,
 };
-pub(crate) use remote::published_content;
 pub use remote::{
     Access, REMOTE_OP_TIMEOUT, RemoteOptions, RemoteState, ahead_count, check_access, clone,
     compare, fast_forward, fetch, push,
 };
+pub(crate) use remote::{clone_with, published_content};
 
 /// The one remote name a git-type vault uses.
 pub const ORIGIN: &str = "origin";

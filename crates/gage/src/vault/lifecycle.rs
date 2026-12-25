@@ -17,6 +17,7 @@ use crate::storage::paths;
 use crate::storage::vaultconfig::{self, UnlockMethod, VaultId, VaultType};
 use crate::storage::xdgpaths::Dirs;
 use crate::sync::gitrepo::{self, RemoteOptions};
+use crate::sync::remoteauth::{self, TokenSource};
 use crate::trust::trustcache;
 use crate::vault::{CreateError, CreateSpec, LabelledRecipient, NameError, Vault, check_name};
 
@@ -213,6 +214,22 @@ pub enum CloneError {
     /// (ADR-0078).
     #[error(transparent)]
     SaveRegistry(config::Error),
+    /// A token was given for a remote that is never offered one: a local
+    /// path, SSH, or cleartext `http://` (ADR-0075). Nothing was made.
+    /// `remote` has any credentials removed.
+    #[error("{remote:?} is never sent a token: gage offers one only to an https:// remote")]
+    NotTokenRemote { remote: String },
+    /// The token given is unusable, or couldn't be stored for the vault; the
+    /// clone has been removed again.
+    #[error(transparent)]
+    Token(#[from] remoteauth::Error),
+    /// The clone failed after its token was stored, and undoing that failed
+    /// too: the vault's earlier token, or its having none, isn't restored.
+    #[error("{cause} (and undoing the vault's stored token failed: {rollback})")]
+    TokenRollbackFailed {
+        cause: Box<CloneError>,
+        rollback: Box<remoteauth::Error>,
+    },
 }
 
 impl From<config::Error> for CloneError {
@@ -230,7 +247,11 @@ impl HasKind for CloneError {
             CloneError::LoadRegistry(e) | CloneError::SaveRegistry(e) => e.kind(),
             CloneError::Git(e) => e.kind(),
             CloneError::Config(e) => e.kind(),
-            CloneError::RollbackFailed { .. } => ErrorKind::Internal,
+            CloneError::NotTokenRemote { .. } => ErrorKind::Usage,
+            CloneError::Token(e) => e.kind(),
+            CloneError::RollbackFailed { .. } | CloneError::TokenRollbackFailed { .. } => {
+                ErrorKind::Internal
+            }
         }
     }
 
@@ -241,7 +262,11 @@ impl HasKind for CloneError {
             CloneError::LoadRegistry(e) | CloneError::SaveRegistry(e) => e.remedy(),
             CloneError::Git(e) => e.remedy(),
             CloneError::Config(e) => e.remedy(),
-            CloneError::InvalidDeviceName(_) | CloneError::RollbackFailed { .. } => None,
+            CloneError::Token(e) => e.remedy(),
+            CloneError::InvalidDeviceName(_)
+            | CloneError::NotTokenRemote { .. }
+            | CloneError::RollbackFailed { .. }
+            | CloneError::TokenRollbackFailed { .. } => None,
         }
     }
 }
@@ -379,6 +404,24 @@ impl Vault {
     /// been taken meanwhile included, undoes the clone the same way
     /// (ADR-0078).
     pub fn clone_remote(dirs: &Dirs, spec: &CloneSpec) -> Result<Cloned, CloneError> {
+        Vault::clone_remote_with_token(dirs, spec, None)
+    }
+
+    /// [`Vault::clone_remote`], cloning with `token` rather than the one
+    /// stored for the host, and storing it for the new vault alone
+    /// (ADR-0088). It is a separate argument so that [`CloneSpec`], which
+    /// has a `Debug`, never holds it.
+    ///
+    /// A token for a remote that is never sent one is refused before
+    /// anything is made. The token is stored in the same step that
+    /// registers the clone; if that step fails, the token the vault id had
+    /// before, if any, is put back. A refusal of the token by the host
+    /// carries no remedy: logging in to the host wouldn't change it.
+    pub fn clone_remote_with_token(
+        dirs: &Dirs,
+        spec: &CloneSpec,
+        token: Option<&str>,
+    ) -> Result<Cloned, CloneError> {
         check_name(&spec.name)?;
         if !devicename::valid(&spec.device) {
             return Err(CloneError::InvalidDeviceName(spec.device.clone()));
@@ -389,6 +432,17 @@ impl Vault {
             return Err(RegistryError::AlreadyRegistered(spec.name.clone()).into());
         }
 
+        let candidate = match token {
+            Some(token) => Some(
+                remoteauth::unstored(&spec.url, token, TokenSource::Candidate)?.ok_or_else(
+                    || CloneError::NotTokenRemote {
+                        remote: remoteauth::redacted(&spec.url),
+                    },
+                )?,
+            ),
+            None => None,
+        };
+
         let prior = Prior::of(&spec.path);
         let undo = |cause: CloneError| match roll_back(&spec.path, prior) {
             Ok(()) => cause,
@@ -398,8 +452,13 @@ impl Vault {
                 rollback,
             },
         };
-        gitrepo::clone(&spec.url, &spec.path, &RemoteOptions::new(dirs))
-            .map_err(|e| undo(e.into()))?;
+        gitrepo::clone_with(
+            &spec.url,
+            &spec.path,
+            candidate.as_ref(),
+            &RemoteOptions::new(dirs),
+        )
+        .map_err(|e| undo(e.into()))?;
         // Read before anything is registered: a format_version this build
         // doesn't know means it can't operate on the vault safely, and
         // registering it anyway would trade one clear failure now for a
@@ -408,8 +467,9 @@ impl Vault {
             vaultconfig::load(&super::config_path(&spec.path)).map_err(|e| undo(e.into()))?;
 
         before_registering();
-        config::update(dirs, |global| -> Result<(), CloneError> {
-            Ok(global.register(
+        let mut replaced = None;
+        let registered = config::update(dirs, |global| -> Result<(), CloneError> {
+            global.register(
                 &spec.name,
                 VaultEntry {
                     path: spec.path.clone(),
@@ -424,9 +484,31 @@ impl Vault {
                         origin: Some(spec.url.clone()),
                     },
                 },
-            )?)
-        })
-        .map_err(undo)?;
+            )?;
+            // Under the registry's lock, which a removal of another
+            // registration of this vault holds to delete its tokens; and
+            // before the registration is saved, so a registered vault is
+            // never without the token it was cloned with.
+            if let (Some(candidate), Some(token)) = (&candidate, token) {
+                replaced = Some(remoteauth::replace_for_vault(
+                    dirs,
+                    &file.vault.id,
+                    candidate.host(),
+                    token,
+                )?);
+            }
+            Ok(())
+        });
+        if let Err(cause) = registered {
+            let cause = undo(cause);
+            return Err(match replaced.map(remoteauth::Replaced::undo) {
+                None | Some(Ok(())) => cause,
+                Some(Err(rollback)) => CloneError::TokenRollbackFailed {
+                    cause: Box::new(cause),
+                    rollback: Box::new(rollback),
+                },
+            });
+        }
 
         // Whether an identity exists, not whether it opens: asking for a
         // passphrase during a clone only to report the unlock was pointless

@@ -13,6 +13,10 @@ fn only_the_remedies_that_let_a_remote_in_are_access_remedies() {
         Remedy::AuthLoginAgain {
             host: "github.com".into(),
         },
+        Remedy::AuthLoginVault {
+            vault: "work".into(),
+            host: "github.com".into(),
+        },
         Remedy::UseHttps,
     ] {
         assert!(access.fixes_remote_access(), "{access:?}");

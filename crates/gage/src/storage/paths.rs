@@ -121,6 +121,28 @@ pub fn token_file_path(dirs: &Dirs, host: &str) -> Result<PathBuf, Error> {
     Ok(tokens_dir(dirs).join(host))
 }
 
+/// `$GAGE_STATE/vault-tokens`: tokens stored for one vault, a directory per
+/// vault id (ADR-0088). Beside `tokens/`, which holds only hosts' tokens.
+pub fn vault_tokens_root(dirs: &Dirs) -> PathBuf {
+    dirs.state.join("vault-tokens")
+}
+
+/// `$GAGE_STATE/vault-tokens/<vault-id>`: one vault's own tokens.
+pub fn vault_tokens_dir(dirs: &Dirs, vault_id: &VaultId) -> PathBuf {
+    vault_tokens_root(dirs).join(vault_id.as_str())
+}
+
+/// `$GAGE_STATE/vault-tokens/<vault-id>/<host>`, the host validated as
+/// [`token_file_path`] does.
+pub fn vault_token_file_path(
+    dirs: &Dirs,
+    vault_id: &VaultId,
+    host: &str,
+) -> Result<PathBuf, Error> {
+    check_host(host)?;
+    Ok(vault_tokens_dir(dirs, vault_id).join(host))
+}
+
 fn check_host(host: &str) -> Result<(), Error> {
     let reason = if host.is_empty() {
         "it is empty"
@@ -166,7 +188,7 @@ mod tests {
 
     /// Every per-vault builder, so a new one can't be left out of the
     /// cross-cutting test below.
-    fn builders() -> [(&'static str, Builder); 4] {
+    fn builders() -> [(&'static str, Builder); 6] {
         [
             ("identities_dir", identities_dir),
             ("identity_file_path", |d, id| {
@@ -174,6 +196,10 @@ mod tests {
             }),
             ("lock_file_path", lock_file_path),
             ("trust_cache_dir", trust_cache_dir),
+            ("vault_tokens_dir", vault_tokens_dir),
+            ("vault_token_file_path", |d, id| {
+                vault_token_file_path(d, id, "github.com").unwrap()
+            }),
         ]
     }
 
@@ -244,6 +270,18 @@ mod tests {
         );
     }
 
+    #[test]
+    fn vault_token_file_path_shape() {
+        assert_eq!(
+            vault_token_file_path(&dirs(), &id(), "github.com").unwrap(),
+            dirs()
+                .state
+                .join("vault-tokens")
+                .join(ID)
+                .join("github.com")
+        );
+    }
+
     // A host cannot escape the tokens directory, at the construction
     // site; remoteauth's copy goes through store/load.
     #[test]
@@ -262,6 +300,11 @@ mod tests {
             let err = token_file_path(&dirs(), host).unwrap_err();
             assert!(matches!(err, Error::InvalidHost { .. }), "{host:?}");
             assert_eq!(err.kind(), ErrorKind::Usage);
+            // A vault's own token refuses exactly what a host's does.
+            assert_eq!(
+                vault_token_file_path(&dirs(), &id(), host).unwrap_err(),
+                err
+            );
         }
     }
 

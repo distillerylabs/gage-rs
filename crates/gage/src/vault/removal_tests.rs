@@ -498,3 +498,99 @@ fn a_clone_that_cant_be_deleted_keeps_the_registration_for_a_retry() {
     assert!(removed.identity_removed);
     assert!(!m.path().exists() && !m.registered());
 }
+
+// --- the vault's own tokens (ADR-0088) ----------------------------------------
+
+/// Tokens for the machine's vault on two hosts, for a stranger, and for a
+/// host. Returns the stranger's id.
+fn with_tokens(m: &Machine) -> VaultId {
+    let stranger = VaultId::new();
+    let id = m.vault().id;
+    remoteauth::save(&m.dirs, "example.com", "tok_host").unwrap();
+    remoteauth::save_for_vault(&m.dirs, &id, "example.com", "tok_own").unwrap();
+    remoteauth::save_for_vault(&m.dirs, &id, "old.example.com", "tok_old").unwrap();
+    remoteauth::save_for_vault(&m.dirs, &stranger, "example.com", "tok_stranger").unwrap();
+    stranger
+}
+
+#[test]
+fn removing_a_vault_deletes_its_own_tokens_only() {
+    let m = machine(PUBLISHED);
+    let stranger = with_tokens(&m);
+
+    m.remove(RemoveOptions::default()).unwrap();
+
+    assert_eq!(
+        remoteauth::vault_tokens(&m.dirs).unwrap(),
+        [(stranger, "example.com".to_string())]
+    );
+    assert_eq!(remoteauth::hosts(&m.dirs).unwrap(), ["example.com"]);
+}
+
+#[test]
+fn a_vault_registered_twice_keeps_its_tokens_until_the_last_goes() {
+    let m = machine(PUBLISHED);
+    with_tokens(&m);
+    let id = m.vault().id;
+    let entry = config::VaultEntry {
+        path: m._root.path().join("second"),
+        ..m.global().entry(NAME).unwrap().clone()
+    };
+    config::update(&m.dirs, |g| {
+        Ok::<_, config::Error>(g.vaults.insert("second".into(), entry))
+    })
+    .unwrap();
+    let own = || {
+        let all = remoteauth::vault_tokens(&m.dirs).unwrap();
+        all.into_iter().filter(|(i, _)| *i == id).count()
+    };
+
+    m.remove(RemoveOptions::default()).unwrap();
+    assert_eq!(own(), 2, "the other registration's tokens were deleted");
+
+    Vault::remove_from_device(&m.dirs, "second", &RemoveOptions::default()).unwrap();
+    assert_eq!(own(), 0);
+}
+
+#[test]
+fn a_refused_removal_keeps_the_vaults_tokens() {
+    let m = machine(Setup {
+        push: false,
+        ..PUBLISHED
+    });
+    with_tokens(&m);
+    let before = remoteauth::vault_tokens(&m.dirs).unwrap();
+
+    let err = m.remove(RemoveOptions::default()).unwrap_err();
+
+    assert_eq!(refused(err), LocalOnly::NeverPushed);
+    assert_eq!(remoteauth::vault_tokens(&m.dirs).unwrap(), before);
+}
+
+#[cfg(unix)]
+#[test]
+fn tokens_that_cant_be_deleted_keep_the_registration_for_a_retry() {
+    use std::os::unix::fs::PermissionsExt;
+    let m = machine(PUBLISHED);
+    with_tokens(&m);
+    let dir = paths::vault_tokens_dir(&m.dirs, &m.vault().id);
+    let chmod = |mode| {
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    chmod(0o500);
+    if std::fs::write(dir.join(".probe"), "").is_ok() {
+        #[allow(clippy::disallowed_macros)]
+        {
+            eprintln!("skipping: running as root, which ignores directory permissions");
+        }
+        return;
+    }
+
+    let err = m.remove(RemoveOptions::default()).unwrap_err();
+    assert!(matches!(err, RemoveError::Token(_)), "{err:?}");
+    assert!(m.registered());
+
+    chmod(0o700);
+    m.remove(RemoveOptions::default()).unwrap();
+    assert!(!dir.exists() && !m.registered());
+}

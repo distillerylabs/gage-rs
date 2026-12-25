@@ -6,11 +6,13 @@
 //! dependency, and nothing listens beyond 127.0.0.1.
 //!
 //! It speaks no more of the git protocol than a ref advertisement
-//! ([`Answer::Grant`]): every exchange ends there or in a failure the test
-//! picks, which is the point. What is under test is what arrived.
+//! ([`Answer::Grant`]), or enough to be cloned from ([`Answer::Serve`]):
+//! every other exchange ends in a failure the test picks, which is the
+//! point. What is under test is what arrived.
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -36,6 +38,10 @@ pub enum Answer {
     /// but not push gets `403` there, as GitHub answers one. Nothing past
     /// the advertisement: a fetch or push that goes on fails.
     Grant { token: String, push: bool },
+    /// `401` until a request carries `token` as gage sends it, then the
+    /// bare repository at `repo`, for a clone, or a fetch with nothing new
+    /// to download. A push gets `403`.
+    Serve { token: String, repo: PathBuf },
 }
 
 /// The one ref [`Answer::Grant`] advertises.
@@ -143,6 +149,7 @@ fn serve(stream: TcpStream, answer: &Answer, requests: &Mutex<Vec<Request>>) {
     let method = parts.next().unwrap_or_default().to_string();
     let target = parts.next().unwrap_or_default().to_string();
     let (mut host, mut authorization) = (String::new(), None);
+    let mut length = 0;
     loop {
         let mut header = String::new();
         if reader.read_line(&mut header).unwrap_or(0) == 0 {
@@ -156,10 +163,14 @@ fn serve(stream: TcpStream, answer: &Answer, requests: &Mutex<Vec<Request>>) {
             match name.trim().to_ascii_lowercase().as_str() {
                 "host" => host = value.trim().to_string(),
                 "authorization" => authorization = Some(value.trim().to_string()),
+                "content-length" => length = value.trim().parse().unwrap_or(0),
                 _ => {}
             }
         }
     }
+    // Read so closing the connection doesn't reset it under the client; the
+    // answer to a fetch doesn't depend on what it asks for.
+    let _ = std::io::copy(&mut reader.take(length), &mut std::io::sink());
     let authed = authorization.is_some();
     requests.lock().unwrap().push(Request {
         method,
@@ -169,7 +180,7 @@ fn serve(stream: TcpStream, answer: &Answer, requests: &Mutex<Vec<Request>>) {
     });
 
     let challenge = "HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"gittest\"\r\n";
-    let mut body = String::new();
+    let mut body = Vec::new();
     let response = match answer {
         Answer::Grant { token, push } if authed_as(requests, token) => {
             let service = ["git-upload-pack", "git-receive-pack"]
@@ -178,7 +189,7 @@ fn serve(stream: TcpStream, answer: &Answer, requests: &Mutex<Vec<Request>>) {
             match service {
                 Some("git-receive-pack") if !push => "HTTP/1.1 403 Forbidden\r\n".to_string(),
                 Some(service) => {
-                    body = advertisement(service);
+                    body = advertisement(service).into_bytes();
                     format!(
                         "HTTP/1.1 200 OK\r\nContent-Type: application/x-{service}-advertisement\r\n"
                     )
@@ -186,7 +197,21 @@ fn serve(stream: TcpStream, answer: &Answer, requests: &Mutex<Vec<Request>>) {
                 None => "HTTP/1.1 404 Not Found\r\n".to_string(),
             }
         }
-        Answer::Grant { .. } => challenge.to_string(),
+        Answer::Serve { token, repo } if authed_as(requests, token) => {
+            if target.contains("git-receive-pack") {
+                "HTTP/1.1 403 Forbidden\r\n".to_string()
+            } else {
+                let kind = if target.contains("/info/refs") {
+                    body = served_refs(repo);
+                    "advertisement"
+                } else {
+                    body = served_pack(repo);
+                    "result"
+                };
+                format!("HTTP/1.1 200 OK\r\nContent-Type: application/x-git-upload-pack-{kind}\r\n")
+            }
+        }
+        Answer::Grant { .. } | Answer::Serve { .. } => challenge.to_string(),
         Answer::Challenge => challenge.to_string(),
         Answer::Status(code) => format!("HTTP/1.1 {code} {}\r\n", reason(*code)),
         Answer::RedirectFirst(location) if !authed => {
@@ -200,11 +225,12 @@ fn serve(stream: TcpStream, answer: &Answer, requests: &Mutex<Vec<Request>>) {
     let mut stream = stream;
     let _ = stream.write_all(
         format!(
-            "{response}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            "{response}Content-Length: {}\r\nConnection: close\r\n\r\n",
             body.len()
         )
         .as_bytes(),
     );
+    let _ = stream.write_all(&body);
     let _ = stream.flush();
 }
 
@@ -234,6 +260,43 @@ fn advertisement(service: &str) -> String {
         "0000".to_string(),
     ]
     .concat()
+}
+
+/// `repo`'s branches, as the fetch service advertises them. It offers no
+/// capability, which is what lets [`served_pack`] answer so plainly.
+fn served_refs(repo: &Path) -> Vec<u8> {
+    let repo = git2::Repository::open_bare(repo).expect("gittest: opening the served repository");
+    let mut out = pkt_line("# service=git-upload-pack\n") + "0000";
+    let mut caps = "\0agent=gittest";
+    for reference in repo
+        .references_glob("refs/heads/*")
+        .expect("gittest: listing the served branches")
+    {
+        let reference = reference.expect("gittest: reading a served branch");
+        let (oid, name) = (
+            reference.target().expect("gittest: a direct ref"),
+            reference.name().expect("gittest: a UTF-8 ref name"),
+        );
+        out += &pkt_line(&format!("{oid} {name}{caps}\n"));
+        caps = "";
+    }
+    (out + "0000").into_bytes()
+}
+
+/// Everything in `repo`, as the answer to a fetch that has none of it.
+fn served_pack(repo: &Path) -> Vec<u8> {
+    let repo = git2::Repository::open_bare(repo).expect("gittest: opening the served repository");
+    let mut walk = repo.revwalk().expect("gittest: walking the served history");
+    walk.push_glob("refs/heads/*")
+        .expect("gittest: walking the served history");
+    let mut pack = repo.packbuilder().expect("gittest: starting a pack");
+    pack.insert_walk(&mut walk)
+        .expect("gittest: filling a pack");
+    let mut data = git2::Buf::new();
+    pack.write_buf(&mut data).expect("gittest: writing a pack");
+    let mut out = pkt_line("NAK\n").into_bytes();
+    out.extend_from_slice(&data);
+    out
 }
 
 /// `payload` framed as a git pkt-line: four hex digits of total length.

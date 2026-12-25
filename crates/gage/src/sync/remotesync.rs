@@ -27,7 +27,6 @@ use crate::entry::{self, LockError, WRITE_LOCK_TIMEOUT};
 use crate::error::{ErrorKind, HasKind, Remedy};
 use crate::prompter::{PromptError, Prompter, Warning};
 use crate::storage::identityfile::UnlockError;
-use crate::storage::xdgpaths::Dirs;
 use crate::sync::gitrepo::{self, MergeResult, RemoteOptions, RemoteState};
 use crate::sync::syncerr::Kind;
 use crate::sync::syncresolve::stale_entries;
@@ -80,14 +79,15 @@ pub trait RemoteSyncer: Send + Sync {
 /// The real [`RemoteSyncer`]: libgit2 against the vault's own origin.
 pub struct GitSyncer {
     dir: PathBuf,
-    dirs: Dirs,
+    options: RemoteOptions,
 }
 
 impl GitSyncer {
     /// The options for one operation, bounded by what is left of
     /// `deadline`: one deadline covers a whole sync, fetch and push alike.
     fn options(&self, deadline: Instant) -> RemoteOptions {
-        RemoteOptions::new(&self.dirs)
+        self.options
+            .clone()
             .with_timeout(deadline.saturating_duration_since(Instant::now()))
     }
 }
@@ -704,12 +704,18 @@ impl Vault {
         gitrepo::has_remote(&self.path).map_err(local)
     }
 
+    /// What every operation on this vault's origin runs with: its own
+    /// token where it has one (ADR-0088).
+    pub(crate) fn remote_options(&self) -> RemoteOptions {
+        RemoteOptions::new(self.dirs()).for_vault(&self.id, &self.name)
+    }
+
     pub(crate) fn syncer(&self) -> Arc<dyn RemoteSyncer> {
         match &self.syncer.0 {
             Some(injected) => Arc::clone(injected),
             None => Arc::new(GitSyncer {
                 dir: self.path.clone(),
-                dirs: self.dirs().clone(),
+                options: self.remote_options(),
             }),
         }
     }
