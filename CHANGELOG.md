@@ -7,6 +7,14 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html) as
 
 ## [Unreleased]
 
+## [0.5.0](https://github.com/distillerylabs/gage-rs/compare/v0.4.0...v0.5.0) - 2026-12-25
+
+### Other
+
+- Add per-vault tokens to the CLI ([#284](https://github.com/distillerylabs/gage-rs/pull/284))
+- Give a vault its own access token in the library ([#283](https://github.com/distillerylabs/gage-rs/pull/283))
+- Upgrade git2 to 0.22 (libgit2 2.0)
+
 ### Changed
 
 - git2 0.22 and libgit2 2.0, clearing RUSTSEC-2026-0706. On macOS, HTTPS
