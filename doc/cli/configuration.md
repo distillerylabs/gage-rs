@@ -82,10 +82,15 @@ secret and lives apart from the data below.
   other's change. Released by the OS if the process dies.
 - **`$GAGE_STATE/tokens/<host>`**: the HTTPS token `gage auth login`
   stored for a git host, mode `0600` in a `0700` directory. One per host,
-  shared by every vault on it. Local device state, never synced: a token
+  used by every vault on it that has none of its own. Local device state,
+  never synced: a token
   can always be had again by logging in. A token file anyone else can read
   is refused rather than used. See
   [Git remotes and authentication](git-and-auth.md).
+- **`$GAGE_STATE/vault-tokens/<vault-id>/<host>`**: a token `gage auth
+  login --vault` stored for one vault, which uses it instead of the host's.
+  Same permissions and checks. See
+  [A token for one vault](git-and-auth.md#a-token-for-one-vault).
 - **`$GAGE_STATE/history`**: the command lines typed in sessions, mode
   `0600`, unless `[shell].history_file` names another path.
 - **`$GAGE_STATE/<vault-id>/`**: the local trust cache: this device's

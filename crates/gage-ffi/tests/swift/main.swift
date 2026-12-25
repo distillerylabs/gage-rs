@@ -86,7 +86,8 @@ func join() {
     let vault: Vault
     do {
         let cloned = try cloneVault(
-            roots: phoneRoots, name: "personal", url: root + "/remote.git", device: "smoke-phone")
+            roots: phoneRoots, name: "personal", url: root + "/remote.git", device: "smoke-phone",
+            token: nil)
         expect(!cloned.holdsIdentity, "a new device claims to hold an identity")
         vault = cloned.vault
         print("smoke: cloned, and this device holds no identity")

@@ -121,7 +121,13 @@ lose or expose, and keep independent backups.
   `~/.ssh/config`, credential helpers and `insteadOf` rewrites are not
   honored ([ADR-0016](../decisions/0016-git-isolation.md)). HTTPS uses a
   token stored by `gage auth login` and offered only to the host it was
-  stored for ([ADR-0020](../decisions/0020-remote-auth.md)). SSH remotes
+  stored for ([ADR-0020](../decisions/0020-remote-auth.md)). A vault can
+  have its own, which is never replaced by the host's when refused
+  ([ADR-0088](../decisions/0088-per-vault-tokens.md)). Tokens are plain
+  files, readable only by their owner, outside every vault. A vault's id,
+  which keys its own token, comes from the cloned repository, so whoever
+  controls a repository can choose it and replace another vault's token for
+  the same host. That vault's next sync is then refused. SSH remotes
   authenticate through ssh-agent only, never from key files, and an SSH host
   that is an alias in `~/.ssh/config` is refused with an explanation
   ([ADR-0015](../decisions/0015-ssh.md)).

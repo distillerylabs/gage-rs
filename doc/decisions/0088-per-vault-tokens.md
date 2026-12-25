@@ -42,6 +42,12 @@ carries no remedy, because logging in to the host would not change it. The
 token is an argument, not a `CloneSpec` field, because `CloneSpec` has a
 `Debug`.
 
+**The bindings' `init_vault` checks its token before making anything and
+stores it after.** A new vault's id exists only once it is made. If the
+token can't be written then, the call returns the vault and warns with
+`AuthLoginVault`: an error would lose the recovery key, which is returned
+nowhere else.
+
 **Removing a vault from a device deletes its tokens**, unless another
 registration has the same vault id. The host's token is still left alone.
 

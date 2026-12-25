@@ -132,6 +132,9 @@ one, which is a narrower guarantee.
   commit straight away. Without it the vault starts local-only, and
   `gage git set-remote` can give it a remote later (see below). See
   [Git remotes and authentication](git-and-auth.md).
+- **`--vault-token`** (with `--remote`) prompts for a token stored for this
+  vault only, rather than for its host. See
+  [A token for one vault](git-and-auth.md#a-token-for-one-vault).
 - **`--no-recovery-key`** and **`--recovery-key-out FILE`** change what
   happens to the recovery key; see the next section.
 
@@ -254,13 +257,17 @@ vaults, so each device can move when it's ready.
 ## Cloning an existing vault
 
 ```
-gage clone <remote-url> [--name NAME] [--dir PATH] [--device NAME]
+gage clone <remote-url> [--name NAME] [--dir PATH] [--device NAME] [--vault-token]
 ```
 
 Clones the git repository and reads its `.gage/config.toml` to learn the
 vault's default decryption method. Cloning does **not** grant you access.
 A clone that fails, or that can't be registered, is removed again, so it can
 simply be retried.
+
+`--vault-token` prompts for a token to clone with, used in place of the
+host's and stored for this vault only. See
+[A token for one vault](git-and-auth.md#a-token-for-one-vault).
 
 If this machine holds no identity for the vault, `clone` says so and, on a
 terminal, offers to set up an enrollment request right there:
@@ -399,6 +406,10 @@ vault's directory, its git repository, or its remote: if you want the data
 gone, delete those yourself. It reads nothing from the vault, so it works
 even when the vault's files have already been moved or deleted. Removing
 the default vault leaves no default until you set one.
+
+The vault's [own token](git-and-auth.md#a-token-for-one-vault) is deleted,
+unless another registration is a clone of the same vault. The host's token
+is kept.
 
 Afterwards it may offer to delete this device's identity file for the
 vault (the wrapped private key under `$GAGE_DATA/identities/`), but only
