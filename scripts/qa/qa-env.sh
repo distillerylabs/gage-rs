@@ -325,13 +325,16 @@ https_host() {
         >"$d/server.log" 2>&1 </dev/null &
     QA_HTTPS_PID=$!
     trap 'kill "$QA_HTTPS_PID" 2>/dev/null' EXIT
-    for ((i = 0; i < 100; i++)); do
+    for ((i = 0; i < 300; i++)); do
         [[ -s "$d/port" ]] && break
         kill -0 "$QA_HTTPS_PID" 2>/dev/null || break
         sleep 0.1
     done
-    [[ -s "$d/port" ]] ||
-        _https_failed "the HTTPS git host did not start (is python3 installed?)" "$d/server.log"
+    if [[ ! -s "$d/port" ]]; then
+        kill -0 "$QA_HTTPS_PID" 2>/dev/null &&
+            _https_failed "the HTTPS git host was not listening after 30s" "$d/server.log"
+        _https_failed "the HTTPS git host exited (is python3 installed?)" "$d/server.log"
+    fi
     QA_CERT="$d/cert.pem"
     HTTPS_URL="https://127.0.0.1:$(cat "$d/port")"
     HTTPS_LOCALHOST_URL="https://localhost:$(cat "$d/port")"

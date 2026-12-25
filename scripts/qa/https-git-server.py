@@ -27,6 +27,7 @@ import binascii
 import http.server
 import os
 import re
+import socketserver
 import ssl
 import subprocess
 import sys
@@ -172,8 +173,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
         pass  # requests.log is the log
 
 
+class Server(http.server.ThreadingHTTPServer):
+    def server_bind(self):
+        # HTTPServer's own looks its address up in DNS, only to name itself.
+        # That can stall for longer than https_host waits, as it has on a
+        # macOS runner, and nothing here may use the network.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
 def main():
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server = Server(("127.0.0.1", 0), Handler)
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     tls.load_cert_chain(CERT, KEY)
     # The handshake waits for the handler's thread: a client that hangs up on
