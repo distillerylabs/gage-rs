@@ -505,6 +505,24 @@ fn completing_use_flag_value_lists_vault_names() {
     );
 }
 
+#[test]
+fn completing_vault_flag_value_lists_vault_names() {
+    let (reg, env) = (registry(), Env::new());
+    env.init("personal", &[]);
+    env.init("work", &[]);
+    for head in [
+        "auth login --vault ",
+        "auth status --vault ",
+        "auth logout --vault ",
+    ] {
+        assert_eq!(
+            complete_at(&reg, &env, None, head),
+            ["personal", "work"],
+            "{head}"
+        );
+    }
+}
+
 // The set comes
 // from global config, never from which vaults are unlocked.
 #[test]

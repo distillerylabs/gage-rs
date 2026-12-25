@@ -7,6 +7,7 @@ use gage::Prompter;
 use gage::Vault;
 use gage::storage::config::{self, VaultEntry};
 use gage::storage::identityfile;
+use gage::sync::remoteauth;
 use gage::trust::orphan::{self, KeepReason, OrphanCheck};
 use gage::trust::trustcache;
 
@@ -78,12 +79,21 @@ pub fn info(matches: &ArgMatches, io: &mut Io) -> Result<(), CliError> {
 /// has no cache to remove, and is no reason to fail: forgetting a
 /// registration must always be possible.
 ///
+/// The vault's own tokens go too (ADR-0088), unless another registration
+/// has the same vault id and so uses them. Its host's token stays.
+///
 /// Last, and only after the registration is gone, the identity file: see
 /// [`offer_orphaned_identity`]. Nothing about it can fail the command.
 pub fn remove(matches: &ArgMatches, io: &mut Io, prompter: &dyn Prompter) -> Result<(), CliError> {
     let name = arg(matches, "name");
     let dirs = dirs(io)?;
     let entry = config::update(&dirs, |global| -> Result<_, CliError> {
+        // Before unregistering, so a failure leaves something to retry.
+        if let Some(id) = &global.entry(name)?.id
+            && !global.another_has_id(name, id)
+        {
+            remoteauth::remove_for_vault(&dirs, id)?;
+        }
         Ok(global.unregister(name)?)
     })?;
     if let Some(id) = &entry.id {

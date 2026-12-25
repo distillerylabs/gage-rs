@@ -209,6 +209,55 @@ fn no_token_value_ever_appears_in_output() {
     assert!(history.contains("auth login"), "{history}");
     assert!(!history.contains(TOKEN), "{history}");
 
+    // The per-vault commands, one-shot and in a session.
+    let recorder = granting(true);
+    env.vault_with_origin(&recorder.url("me/vault.git"));
+    for args in [
+        &["auth", "login", "--vault", "personal"][..],
+        &["auth", "status", "--vault", "personal"],
+        &["auth", "status"],
+        &["auth", "login"],
+        &["auth", "logout", "--vault", "personal"],
+    ] {
+        let r = env.auth(args);
+        assert_eq!(r.code, ExitCode::Success, "{args:?}: {}", r.stderr);
+        assert!(!r.stdout.contains(TOKEN), "{args:?}: {}", r.stdout);
+        assert!(!r.stderr.contains(TOKEN), "{args:?}: {}", r.stderr);
+    }
+    // `clone` and `init` are one-shot only; a failing publish is the
+    // output with the most to say about the token.
+    let url = recorder.url("me/other.git");
+    for args in [
+        &["clone", "--vault-token", "--name", "cloned", &url][..],
+        &[
+            "init",
+            "other",
+            "--no-recovery-key",
+            "--remote",
+            &url,
+            "--vault-token",
+        ],
+    ] {
+        let prompter = FakePrompter::new()
+            .with_passphrase(crate::lifecycle_tests::PASSPHRASE)
+            .with_value(TOKEN);
+        let r = env.run_with(args, &prompter);
+        assert!(!r.stdout.contains(TOKEN), "{args:?}: {}", r.stdout);
+        assert!(!r.stderr.contains(TOKEN), "{args:?}: {}", r.stderr);
+    }
+    let r = env.session_ok(&[
+        "auth login --vault personal",
+        TOKEN,
+        "auth status --vault personal",
+        "auth status",
+        "auth logout --vault personal",
+        "exit",
+    ]);
+    assert!(!r.stdout.contains(TOKEN) && !r.stderr.contains(TOKEN));
+    let history = std::fs::read_to_string(env.dirs.state.join("history")).unwrap();
+    assert!(history.contains("--vault personal"), "{history}");
+    assert!(!history.contains(TOKEN), "{history}");
+
     let tree = crate::cli::build(&registry(), &crate::BuildInfo::stamped());
     let auth = tree.find_subcommand("auth").unwrap();
     for sub in auth.get_subcommands() {

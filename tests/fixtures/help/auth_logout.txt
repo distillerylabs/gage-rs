@@ -4,5 +4,6 @@ Usage:
   gage auth logout [OPTIONS]
 
 Options:
-      --host <host>  git host the token belongs to (default: the host of the current vault's origin)
-  -h, --help         Print help
+      --host <host>   git host the token belongs to (default: the host of the current vault's origin)
+      --vault <NAME>  a vault's own token, which it uses instead of its host's
+  -h, --help          Print help
