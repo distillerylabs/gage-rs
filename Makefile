@@ -194,7 +194,7 @@ lint-selftest:
 	sh scripts/check-release-attest-selftest.sh
 
 # Black-box QA of the built binary: several personas sharing vaults through
-# local bare repos, offline (scripts/qa/README.md). Slow (real scrypt
+# bare repos, by path or a loopback HTTPS host (scripts/qa/README.md). Slow (real scrypt
 # unlocks), so CI runs it only on the way into main, on Linux and macOS.
 # QA_REQUIRE_TTY fails the run if expect is missing rather than skipping the
 # pty steps. Pass QA=<dir> to keep the transcripts somewhere known.

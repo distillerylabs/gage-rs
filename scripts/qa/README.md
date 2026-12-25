@@ -1,7 +1,7 @@
 # Local QA harness
 
 Black-box tests of the `gage` binary as several people on separate
-machines, sharing vaults through git, entirely offline. This complements
+machines, sharing vaults through git, without leaving the machine. This complements
 the in-process suite (`make test`): it runs the real binary with real
 prompts, real git remotes and real terminals, the way users do.
 
@@ -23,8 +23,11 @@ exits non-zero if any of those fail.
   `HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_STATE_HOME` under
   `$QA/s/<scenario>/<persona>/`. Every gage process runs under `env -i`
   with only those, plus `PATH`, `TMPDIR` and a fake `$EDITOR`.
-- **Remotes are bare repos on local paths**, so no token or network is
-  involved. An "unreachable" remote is a path that doesn't exist.
+- **Remotes are bare repos on local paths**, which need no token or
+  network. An "unreachable" remote is a path that doesn't exist.
+- **HTTPS remotes are the same bare repos behind a loopback host** that
+  takes access tokens (`https_host`, below). It needs `python3` and
+  `openssl`; without them its scenarios fail rather than skip.
 - **Prompts are answered from stdin.** With piped stdin, gage reads
   passphrases and confirmations as lines. The few prompts that refuse
   piped input by design run on a real pty through `expect` (`tty.exp`):
@@ -37,6 +40,7 @@ exits non-zero if any of those fail.
 | File | What it is |
 |---|---|
 | `qa-env.sh` | The library: `scenario`, `step`, `g`/`gtty`/`as` runners, `expect_*` assertions, helpers (`new_vault`, `put`, `unlock`, `bare_remote`) |
+| `https-git-server.py` | The loopback HTTPS git host: checks a token, then hands the request to `git http-backend` |
 | `tty.exp` | Runs a command on a pty and answers a scripted dialogue |
 | `editor-sed.sh` | A non-interactive `$EDITOR` driven by `QA_EDIT_EXPR` |
 | `scenarios/NN-*.sh` | The catalog. Each runs standalone |
@@ -53,6 +57,40 @@ you set one:
 
 Passphrases are redacted from transcripts. The throwaway recovery keys and
 tokens the scenarios create are not.
+
+## HTTPS remotes and access tokens
+
+`https_host` starts a git host on `127.0.0.1` for the scenario and stops it
+when the scenario exits. Fetches and pushes to it are real, over TLS the
+unmodified binary verifies: every persona trusts the host's throwaway
+certificate through `SSL_CERT_FILE`, which gage's OpenSSL reads. Nothing is
+added to the system's trust store.
+
+```bash
+https_host
+R="$(https_remote team)"                 # https://127.0.0.1:<port>/team.git
+grant alice-token "$TOKEN" team rw       # label, token, repo (or '*'), rw|ro
+g alice -i "$(lines "$TOKEN")" -- auth login --host 127.0.0.1
+requests_mark
+g alice -- pull
+expect_request '^alice-token GET team git-upload-pack 200$'
+revoke alice-token
+```
+
+- It answers as GitHub does: `401` for no token, an unknown or a revoked one,
+  `404` for a repository the token has no grant for, `403` for a push with
+  an `ro` one.
+- `expect_request` and `expect_no_request` match the host's request log since
+  the last `requests_mark`, as `<label> <method> <repo> <service> <status>`.
+  The label is `anonymous` with no credentials and `unknown` for a token with
+  no grant. This is how a scenario proves which token was sent, and which
+  wasn't.
+- libgit2 sends each operation's first request without credentials, so an
+  `anonymous ... 401` before each authenticated request is normal.
+- `$HTTPS_LOCALHOST_URL` is the same server as `localhost`: another host, as
+  far as gage's tokens go.
+- `expect_nowhere <token>...`, run last, checks that no token is in any
+  persona's config or data directory, or in anything a command printed.
 
 ## Adding a scenario
 
