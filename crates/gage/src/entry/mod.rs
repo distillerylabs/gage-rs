@@ -14,7 +14,7 @@ mod layout;
 pub mod movecopy;
 pub(crate) mod search;
 mod store;
-mod yaml;
+pub(crate) mod yaml;
 
 pub(crate) mod index;
 

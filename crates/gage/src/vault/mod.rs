@@ -31,8 +31,11 @@ use crate::trust::recipient::exists;
 
 pub use crate::storage::identityfile::UnlockError;
 
+pub mod backup;
+mod bulk;
 mod identities;
 mod import;
+pub use backup::{Backup, BackupError, OpenedBackup, RestoreError, RestoreResult};
 pub use identities::{IdentityAddError, ListIdentitiesError, LocalIdentity};
 pub use import::{IMPORT_COMMIT_MESSAGE, ImportError, ImportResult};
 mod lifecycle;
@@ -42,6 +45,8 @@ pub use lifecycle::{
 mod removal;
 pub use removal::{CloneRemoval, KeptClone, LocalOnly, RemoveError, RemoveOptions, Removed};
 
+#[cfg(test)]
+pub(crate) mod backup_tests;
 #[cfg(test)]
 pub(crate) mod import_tests;
 #[cfg(test)]

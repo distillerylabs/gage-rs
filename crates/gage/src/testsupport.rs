@@ -12,6 +12,7 @@ use crate::crypto::KeyKind;
 use crate::crypto::crypt;
 use crate::vault::Vault;
 
+pub mod backup_v1;
 pub mod format_v2;
 pub mod format_v3;
 pub mod format_v4;

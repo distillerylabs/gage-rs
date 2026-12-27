@@ -63,6 +63,7 @@ by this log; a format change needs an ADR as well as a new spec.
 - [0066](0066-mac-key-rotation.md) The MAC key rotates when a key is dropped; retired keys stay for history; a merge straddling a key change is re-stamped
 - [0067](0067-key-continuity.md) A device refuses a key file that doesn't continue the key it last saw
 - [0087](0087-format-v4-post-quantum-recipients.md) Format v4: post-quantum recipients; v3 kept; the kind follows the version; an in-place version change is refused
+- [0089](0089-backup-file.md) A vault backup is its own versioned file, sealed to a passphrase
 
 ### Git and sync
 

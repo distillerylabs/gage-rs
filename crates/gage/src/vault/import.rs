@@ -31,7 +31,9 @@ use crate::sync::gitrepo;
 use crate::trust::trustcache::TrustError;
 use crate::vault::Vault;
 
-/// The message of the one commit an import makes (format v4, §2.8).
+/// The message of the one commit an import or a restore makes (format v4,
+/// §2.8). They share it because a new message shape is a format change
+/// (ADR-0089).
 pub const IMPORT_COMMIT_MESSAGE: &str = "gage: vault import";
 
 /// What an import did.
@@ -157,36 +159,19 @@ impl Vault {
     ) -> Result<ImportResult, ImportError> {
         self.check_import_from(source)?;
         Vault::with_two_locks(source, self, WRITE_LOCK_TIMEOUT, || {
-            self.reset_dirty_work_tree(prompter)?;
-            let entries = self.entry_ids()?.len();
-            if entries > 0 {
-                return Err(ImportError::DestNotEmpty { entries });
-            }
-            // Under the lock and before the first byte: a no leaves
-            // nothing to undo.
-            self.confirm_recipient_trust(prompter)?;
-            let ids = source.entry_ids()?;
-            if ids.is_empty() {
-                return Ok(ImportResult::default());
-            }
-            let written = self.write_imported(source, &ids, source_identity, identity);
-            let committed = written.and_then(|r| {
-                Ok(gitrepo::commit_all(&self.path, IMPORT_COMMIT_MESSAGE).map(|_| r)?)
-            });
-            match committed {
-                Ok(r) => {
-                    self.push_after_write(prompter);
-                    Ok(r)
-                }
-                Err(e) => {
-                    // Back to the HEAD it had, untracked entry files
-                    // included. If even that fails, the next write's own
-                    // reset finds what is left and says so; the error
-                    // worth reporting is still the one that stopped this.
-                    let _ = gitrepo::reset_hard(&self.path);
-                    Err(e)
-                }
-            }
+            let imported = self.fill_empty(
+                prompter,
+                |entries| ImportError::DestNotEmpty { entries },
+                || {
+                    let ids = source.entry_ids()?;
+                    if ids.is_empty() {
+                        return Ok(None);
+                    }
+                    self.write_imported(source, &ids, source_identity, identity)
+                        .map(Some)
+                },
+            )?;
+            Ok(imported.unwrap_or_default())
         })
     }
 

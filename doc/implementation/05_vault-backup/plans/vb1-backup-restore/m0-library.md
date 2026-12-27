@@ -56,12 +56,12 @@ The parent branch, `298-vault-backup`.
 
 ## Tasks (tests first)
 
-- [ ] **The YAML stream.** Split `Entry::from_yaml`'s per-document half out so
+- [x] **The YAML stream.** Split `Entry::from_yaml`'s per-document half out so
   a stream can use it.
   - Tests: many entries round-trip, including unknown fields, absent dates,
     and hostile strings (`---` and `...` lines, tabs, leading and trailing
     newlines, a byte-order mark). `from_yaml` still refuses a second document.
-- [ ] **`Vault::backup`.**
+- [x] **`Vault::backup`.**
   - Tests:
     - The bytes open with stock `age` types, given only the passphrase, and
       hold no entry id and no `auth` line.
@@ -71,15 +71,15 @@ The parent branch, `298-vault-backup`.
       file included.
     - It waits for the write lock.
     - The shipped scrypt work factor reaches a real backup's header.
-- [ ] **`backup::open`.**
+- [x] **`backup::open`.**
   - Tests: each of these gives its own variant or the documented one: wrong
     passphrase, truncated file, flipped payload byte, bytes that aren't age,
     an age file sealed to a public key, an identity file, a wrong entry
     count, a newer version, and a work factor over the cap (refused before
     any key derivation).
-- [ ] **The shared write helper.** Move `import_from`'s locked body into it.
+- [x] **The shared write helper.** Move `import_from`'s locked body into it.
   - Tests: every existing import test passes unedited.
-- [ ] **`Vault::restore`.**
+- [x] **`Vault::restore`.**
   - Tests:
     - v4 to v4, v3 to v4, and v3 to v3 keep every part of every entry.
     - Ids are fresh, every entry authenticates, and there is exactly one new
@@ -89,15 +89,15 @@ The parent branch, `298-vault-backup`.
     - A failure partway, and a declined recipient change, each leave `HEAD`
       and the working tree as they were.
     - A failed push warns and the commit stands.
-- [ ] **No leaks.** `Debug` of `OpenedBackup` and the text of every error show
+- [x] **No leaks.** `Debug` of `OpenedBackup` and the text of every error show
   no value, field value or passphrase. Plaintext buffers are `Zeroizing`.
-- [ ] **Errors.** `BackupError` and `RestoreError` have a kind for every
+- [x] **Errors.** `BackupError` and `RestoreError` have a kind for every
   variant and carry remedies through, and `no_cli_text` passes.
-- [ ] **The spec and fixture.**
+- [x] **The spec and fixture.**
   - `doc/format/backup-v1.md`, linked from the format README.
   - `tests/fixtures/backup-v1/`, with a README and an `#[ignore]`d generator.
   - Tests: the golden file opens to its expected contents and is byte-stable.
-- [ ] **ADR-0089**, linked from the index, and the format README's second
+- [x] **ADR-0089**, linked from the index, and the format README's second
   exception: a file that is never part of a vault and carries its own version
   gets its own spec and fixture instead of a `format_version` bump.
 

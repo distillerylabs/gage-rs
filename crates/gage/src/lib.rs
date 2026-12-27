@@ -65,6 +65,8 @@ pub use crate::storage::vaultconfig::{UnlockMethod, VaultId, VaultType};
 pub use crate::vault::{CloneSpec, CreateSpec, InitSpec, Vault};
 
 #[cfg(test)]
+mod backup_v1_tests;
+#[cfg(test)]
 mod format_v2_bytes_tests;
 #[cfg(test)]
 mod format_v2_tests;

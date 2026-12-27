@@ -460,7 +460,7 @@ pub(crate) fn open(
 /// payload) is a corrupt file. Accepted: a damaged scrypt stanza
 /// body is indistinguishable from a wrong passphrase, because the AEAD
 /// can't tell them apart.
-fn is_wrong_passphrase(failure: &crypt::DecryptFailure) -> bool {
+pub(crate) fn is_wrong_passphrase(failure: &crypt::DecryptFailure) -> bool {
     failure.scrypt_only
         && matches!(
             failure.cause,

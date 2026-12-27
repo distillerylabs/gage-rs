@@ -1,6 +1,7 @@
 * text=auto eol=lf
-# The golden vaults are bytes, not text: no checkout may touch their line
-# endings (doc/format/README.md).
+# The golden vaults and backup are bytes, not text: no checkout may touch
+# their line endings (doc/format/README.md).
 tests/fixtures/format-v2/** -text
 tests/fixtures/format-v3/** -text
 tests/fixtures/format-v4/** -text
+tests/fixtures/backup-v1/** -text
