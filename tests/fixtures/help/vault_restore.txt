@@ -1,0 +1,17 @@
+Fill an empty vault from a backup file.
+
+Create the vault with `gage init` first. Every entry keeps its title,
+description, value, fields and dates, and gets a new id. The restore is one
+commit: if anything fails, the vault is left as it was.
+
+Needs a terminal, to ask for the passphrase the backup was made with.
+
+Usage:
+  gage vault restore --in <FILE> [name]
+
+Arguments:
+  [name]  
+
+Options:
+      --in <FILE>  backup file to restore from (required)
+  -h, --help       Print help

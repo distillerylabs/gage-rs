@@ -41,20 +41,21 @@ M0.
 
 ## Tasks (tests first)
 
-- [ ] **The output-path check**, generalized.
+- [x] **The output-path check**, generalized.
   - Tests: the recovery-key tests pass unedited. `--out` is refused when it is
     empty, exists, is inside a vault (registered or not) or the data
     directory, or has no writable parent.
-- [ ] **`vault backup`**, in a new `commands/backup.rs`.
+- [x] **`vault backup`**, in a new `commands/backup.rs`.
   - Tests:
     - With no terminal, or a refused `--out`, no passphrase is asked for.
     - Mismatched passphrases are asked for again, up to 3 times, and an empty
       one is refused.
-    - `GAGE_PASSPHRASE` unlocks the vault and doesn't answer the backup
-      prompt.
+    - `GAGE_PASSPHRASE` answers neither the vault's prompt nor the backup's.
+      (Reworded in review: a one-shot command ignores the variable, and
+      these two don't make an exception.)
     - The file's mode is 0600 (Unix), and a failure leaves no file.
     - It prints the entry count and the path.
-- [ ] **`vault restore`.**
+- [x] **`vault restore`.**
   - Tests:
     - A round trip through `gage_cli::run` keeps what `ls` and `show` print,
       apart from ids.
@@ -63,13 +64,13 @@ M0.
     - Three wrong passphrases exit `5`. A damaged file, one that isn't a gage
       backup, and a newer version fail at once, without asking again.
     - Restoring the same file twice is refused the second time.
-- [ ] **Availability.** A session refuses both commands with the one-shot
+- [x] **Availability.** A session refuses both commands with the one-shot
   message.
-- [ ] **No leaks.** No backup passphrase or entry value appears in either
+- [x] **No leaks.** No backup passphrase or entry value appears in either
   command's output.
-- [ ] **Help.** Add `vault_backup.txt` and `vault_restore.txt`, and update
+- [x] **Help.** Add `vault_backup.txt` and `vault_restore.txt`, and update
   `vault.txt`, in `tests/fixtures/help/`.
-- [ ] **User docs.**
+- [x] **User docs.**
   - `doc/cli/vaults.md`: "Backing up a vault". It says to `gage sync` first,
     what the file leaves out, that removing a recipient or rotating a key
     doesn't affect backups already made, and how to open the file with
@@ -80,7 +81,7 @@ M0.
   - `doc/design/gage-cli-design.md`: the commands, and the "recovery problem,
     not a backup problem" passage.
   - ADR-0032's table: both commands under one-shot only.
-- [ ] **QA.** `scripts/qa/scenarios/19-backup-restore.sh`: back up, restore
+- [x] **QA.** `scripts/qa/scenarios/19-backup-restore.sh`: back up, restore
   into a second vault, compare, and see the refusals.
 
 ## Definition of done

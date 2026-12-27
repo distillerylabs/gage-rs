@@ -36,6 +36,8 @@ session, `use <vault>` sets the session's current vault instead, and
 | `vault remove <name>` | Forget a vault locally, leaving its files untouched. Its own tokens go too, unless another registration has the same vault. |
 | `vault set-default <name>` | Change which vault is used when none is given. |
 | `vault import --from NAME [--to NAME]` | Copy every entry of a classic-key (format 3) vault into an empty post-quantum (format 4) one, in one commit. The old vault is left unchanged. **One-shot only.** |
+| `vault backup [<name>] --out FILE` | Write every current entry to a new passphrase-encrypted file. Needs a terminal. **One-shot only.** |
+| `vault restore [<name>] --in FILE` | Fill an empty vault from a backup file, in one commit. Needs a terminal. **One-shot only.** |
 
 Details: [Vaults](vaults.md).
 

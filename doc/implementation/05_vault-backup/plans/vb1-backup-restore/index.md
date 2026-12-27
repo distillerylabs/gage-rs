@@ -67,7 +67,7 @@ gage vault restore [NAME] --in FILE
 | # | Doc | Model | Depends on | Status |
 |---|---|---|---|---|
 | M0 [#299](https://github.com/distillerylabs/gage-rs/issues/299) | [m0-library.md](m0-library.md): file format, backup, restore, spec, fixture, ADR | **Opus** | parent branch | `[~]` |
-| M1 [#300](https://github.com/distillerylabs/gage-rs/issues/300) | [m1-cli-docs-qa.md](m1-cli-docs-qa.md): commands, user docs, QA | Sonnet | M0 | `[ ]` |
+| M1 [#300](https://github.com/distillerylabs/gage-rs/issues/300) | [m1-cli-docs-qa.md](m1-cli-docs-qa.md): commands, user docs, QA | Sonnet | M0 | `[~]` |
 
 Opus for M0: it puts every secret in a vault into one file, and must leave a
 destination untouched when a restore fails. M1 follows existing patterns.

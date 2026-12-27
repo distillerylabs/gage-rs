@@ -143,6 +143,14 @@ lose or expose, and keep independent backups.
   format 3 remote stay classic ciphertext, and nothing gage does can reach
   copies someone else already holds. The docs advise rotating the secrets
   that matter and deleting the old remote.
+- **A backup can be guessed at offline.** A
+  [vault backup](../cli/vaults.md#backing-up-a-vault) holds every current
+  entry and is opened by a passphrase alone, with no device key. Whoever gets
+  the file can try passphrases against it at whatever speed their hardware
+  allows, with no limit. It is as strong as its passphrase.
+- **A backup outlives any change to the vault.** Removing a recipient,
+  rotating a key, deleting an entry or changing a secret doesn't reach a file
+  already made. Change the secret itself if a backup of it may have leaked.
 - **Entries carry no format version of their own.** The vault's
   `format_version` governs them; see [doc/format/](../format/README.md).
 

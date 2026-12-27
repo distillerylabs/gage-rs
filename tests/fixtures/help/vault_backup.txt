@@ -1,0 +1,21 @@
+Write every entry of a vault to a passphrase-encrypted file.
+
+The file holds the current entries only: no history, recipients, keys or
+remote. Run `gage sync` first to include what other devices have written.
+
+You choose the file's passphrase, at a terminal. It needs no device identity to
+open, so the file is only as strong as that passphrase, and gage can't recover
+it. Removing a recipient or rotating a key later doesn't change backups already
+made.
+
+It is a standard age file: `age -d` opens it without gage.
+
+Usage:
+  gage vault backup --out <FILE> [name]
+
+Arguments:
+  [name]  
+
+Options:
+      --out <FILE>  new file to write the backup to (required)
+  -h, --help        Print help

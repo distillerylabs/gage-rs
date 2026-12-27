@@ -254,6 +254,87 @@ and changes nothing. Upgrade `gage` on every device that will use the new
 vault before you enroll it. This version still reads and writes format 3
 vaults, so each device can move when it's ready.
 
+## Backing up a vault
+
+```
+gage sync
+gage vault backup [<name>] --out FILE
+gage vault restore [<name>] --in FILE
+```
+
+A vault can otherwise be opened only with a device's identity or the
+[recovery key](identities-and-recipients.md#storing-your-recovery-key). A
+backup is one file holding the vault's entries, opened by a passphrase you
+choose. Without `<name>`, both commands act on the current vault.
+
+**Run `gage sync` first.** A backup holds what this device's copy of the
+vault holds, so it misses anything another device wrote and you haven't
+pulled.
+
+```
+$ gage vault backup personal --out ~/personal.age
+Enter passphrase for vault "personal" (device laptop):
+gage: the backup will hold every secret in "personal", and is only as strong as its
+gage: passphrase. gage can't recover that passphrase.
+Value for "backup passphrase":
+Value for "backup passphrase again":
+gage: backed up 12 entries of personal to /home/you/personal.age
+```
+
+- **The file holds every secret in the vault**, and anyone who has it can try
+  passphrases against it for as long as they like. Choose a long one. gage
+  keeps no copy of it and can't recover it.
+- **It holds the current entries only:** each one's title, description,
+  value, fields, dates and last writer. It leaves out entry history, the
+  recipient list, every key, the remote and pending enrollment requests.
+- **Nothing you do to the vault later changes a backup already made.**
+  Removing a recipient or rotating a key doesn't affect it, and an entry you
+  delete stays in it. Delete old backups you no longer need.
+- `--out` must name a new file. gage never overwrites one, and refuses a
+  path inside any vault or inside gage's data directory. On Linux and macOS
+  the file is readable only by you.
+- One entry that can't be read fails the whole backup, and no file is
+  written. So does an empty vault.
+
+### Restoring
+
+Restore fills an empty vault, on this device or another. Create one first:
+
+```
+$ gage init personal-restored
+$ gage vault restore personal-restored --in ~/personal.age
+Value for "backup passphrase":
+Enter passphrase for vault "personal-restored" (device laptop):
+gage: restored 12 entries into personal-restored
+```
+
+Every entry keeps what the backup held, and gets a new id. The restore is one
+commit, which is pushed: if anything fails, the vault is left as it was. A
+vault that already has entries is refused, before anything is asked, so
+restore never merges.
+
+A wrong passphrase is asked for again, up to three times. A file that is
+damaged, isn't a backup, or was made by a newer `gage` is refused at once.
+
+### At a terminal only
+
+Both commands ask for the backup's passphrase, so both need a terminal and
+neither is available in a session or a script. `GAGE_PASSPHRASE` answers
+neither prompt.
+
+### Opening a backup without gage
+
+The file is a standard [age](https://age-encryption.org) file. `age` opens it
+with the backup's passphrase alone:
+
+```
+age -d -o personal.yaml ~/personal.age
+```
+
+The result is plain YAML holding every secret
+([format](../format/backup-v1.md)). Delete it as soon as you have what you
+need.
+
 ## Cloning an existing vault
 
 ```

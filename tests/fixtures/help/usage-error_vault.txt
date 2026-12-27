@@ -11,6 +11,8 @@ Available Commands:
   remove       Forget a vault locally, leaving its files untouched
   set-default  Change which vault is used when none is given
   import       Copy every entry of a classic-key vault into a new post-quantum one
+  backup       Write every entry of a vault to a passphrase-encrypted file
+  restore      Fill an empty vault from a backup file
 
 Options:
   -h, --help  Print help
