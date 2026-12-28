@@ -7,6 +7,13 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html) as
 
 ## [Unreleased]
 
+## [0.5.1](https://github.com/distillerylabs/gage-rs/compare/v0.5.0...v0.5.1) - 2026-12-28
+
+### Other
+
+- Add vault backup and restore commands ([#300](https://github.com/distillerylabs/gage-rs/pull/300))
+- Add vault backup and restore to the library ([#299](https://github.com/distillerylabs/gage-rs/pull/299))
+
 ## [0.5.0](https://github.com/distillerylabs/gage-rs/compare/v0.4.0...v0.5.0) - 2026-12-25
 
 ### Other
