@@ -1,7 +1,7 @@
 //! Handing a freshly generated recovery key to its human: deciding how
 //! from the flags before anything exists (`plan_recovery_key`), refusing a
 //! destination that can't be written or that gage would delete
-//! (`check_recovery_key_out_path`), and, once the vault holds the key as
+//! (`check_recovery_key_out_path`, over `outpath`), and, once the vault holds the key as
 //! a recipient, showing it or writing it (`deliver_recovery_key`).
 //! `init`, `recovery rotate` and `recovery enroll` share all of it. See
 //! "Recovery key at `init`" in the design doc.
@@ -11,7 +11,7 @@
 //! re-type that asks a human to prove they have it.
 
 use std::io::Write;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use crate::exitcode::ExitCode;
 use gage::recovery::RecoveryKey;
@@ -21,6 +21,7 @@ use gage::{Prompter, Warning};
 use zeroize::Zeroizing;
 
 use super::fail;
+use super::outpath::{Output, check_out_path};
 use crate::error::CliError;
 use crate::{Io, qr};
 
@@ -112,169 +113,22 @@ pub(crate) fn plan_recovery_key(
     }
 }
 
-/// Refuses an output path the key couldn't be written to, or shouldn't
-/// be, and returns it absolute (against `cwd`), which is where the write
-/// must then go. Runs before anything is created, so a destination that
-/// fails is found while there is still no key riding on it.
-///
-/// `vault_path` is the vault the key belongs to: for `init`, one that
-/// doesn't exist yet and so can't be found any other way.
+/// What [`check_out_path`] calls a recovery key in its refusals.
+const RECOVERY_KEY_OUTPUT: Output = Output {
+    noun: "key",
+    overwrite_with: "a new recovery key",
+};
+
+/// [`check_out_path`] for `--recovery-key-out`. `vault_path` is the vault
+/// the key belongs to: for `init`, one that doesn't exist yet and so can't
+/// be found any other way.
 pub(crate) fn check_recovery_key_out_path(
     path: &Path,
     cwd: &Path,
     vault_path: &Path,
     dirs: &Dirs,
 ) -> Result<PathBuf, CliError> {
-    let dest = absolute(cwd, path);
-    let shown = path.display();
-
-    // First: the only check that holds when nothing on the path exists
-    // yet, as for the vault being created, where "cannot write" below
-    // would answer instead and say nothing useful.
-    check_not_gages(&dest, &shown.to_string(), &absolute(cwd, vault_path), dirs)?;
-
-    match std::fs::symlink_metadata(&dest) {
-        // A dangling symlink exists too: writing through it would land
-        // the key wherever it points.
-        Ok(_) => {
-            return Err(fail(
-                ExitCode::Usage,
-                format!("{shown} already exists; refusing to overwrite it with a new recovery key"),
-            ));
-        }
-        // Through a regular file a path doesn't exist either; the parent
-        // check below says why in words.
-        Err(e)
-            if matches!(
-                e.kind(),
-                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
-            ) => {}
-        Err(e) => return Err(CliError::internal(anyhow::anyhow!("checking {shown}: {e}"))),
-    }
-
-    let parent = dest.parent().unwrap_or(&dest);
-    match std::fs::metadata(parent) {
-        Err(e) => return Err(fail(ExitCode::Usage, format!("cannot write {shown}: {e}"))),
-        Ok(meta) if !meta.is_dir() => {
-            return Err(fail(
-                ExitCode::Usage,
-                format!(
-                    "cannot write {shown}: {} is not a directory",
-                    parent.display()
-                ),
-            ));
-        }
-        Ok(_) => {}
-    }
-
-    // Stat says nothing about a read-only or full directory. Creating a
-    // file is the only proof short of writing the real one, by which time
-    // the vault exists and the key being lost is its recipient.
-    tempfile::Builder::new()
-        .prefix(".gage-write-probe-")
-        .tempfile_in(parent)
-        .map_err(|e| fail(ExitCode::Usage, format!("cannot write {shown}: {e}")))?;
-    Ok(dest)
-}
-
-/// Refuses a destination gage manages, because gage deletes those.
-///
-/// Inside a vault is the sharp one: the next write after an interrupted
-/// one resets the working tree, which removes untracked files, so the
-/// user's only copy of an unencrypted key would go under a message about
-/// discarding an interrupted write. The data dir is the blunt one: it is
-/// gage's to rewrite, and `reset-local-state` deletes all of it
-/// (ADR-0051). Both are refused rather than warned about.
-fn check_not_gages(dest: &Path, shown: &str, vault: &Path, dirs: &Dirs) -> Result<(), CliError> {
-    const RESET: &str = "gage resets a vault's working tree after an\n\
-                         gage: interrupted write, which would delete the key. Write it outside any vault.";
-    if path_is_inside(dest, vault) {
-        return Err(fail(
-            ExitCode::Usage,
-            format!("{shown} is inside the vault being created; {RESET}"),
-        ));
-    }
-    // Any other vault, found the way a vault is recognisable from outside,
-    // so unregistered ones too. From the resolved path, so a `..` or a
-    // symlink can't walk the check past a vault the write would land in.
-    let resolved = resolve_existing(dest);
-    for dir in resolved.ancestors().skip(1) {
-        if dir.join(".gage").join("config.toml").exists() {
-            return Err(fail(
-                ExitCode::Usage,
-                format!("{shown} is inside the vault at {}; {RESET}", dir.display()),
-            ));
-        }
-    }
-    if path_is_inside(dest, &dirs.data) {
-        return Err(fail(
-            ExitCode::Usage,
-            format!(
-                "{shown} is inside {}, which gage manages and rewrites; a key there is not safely\n\
-                 gage: stored. Write it outside gage's own directories.",
-                dirs.data.display()
-            ),
-        ));
-    }
-    Ok(())
-}
-
-/// Whether `path` is `root` or beneath it, compared component by
-/// component after symlinks are resolved as far as each path exists: on
-/// macOS `/var` is `/private/var`, so comparing the paths as given would
-/// quietly answer no. Both paths are expected absolute. An empty root
-/// contains nothing.
-pub(crate) fn path_is_inside(path: &Path, root: &Path) -> bool {
-    if root.as_os_str().is_empty() {
-        return false;
-    }
-    resolve_existing(path).starts_with(resolve_existing(root))
-}
-
-/// `path` against `cwd` when relative, with `.` and `..` folded away
-/// lexically. Without that, an ancestor walk from a
-/// bare `recovery.key` never reaches the directories it is really in.
-fn absolute(cwd: &Path, path: &Path) -> PathBuf {
-    let joined = if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        cwd.join(path)
-    };
-    let mut out = PathBuf::new();
-    for c in joined.components() {
-        match c {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                // At the root, `..` is the root.
-                if matches!(out.components().next_back(), Some(Component::Normal(_))) {
-                    out.pop();
-                }
-            }
-            other => out.push(other),
-        }
-    }
-    out
-}
-
-/// Resolves symlinks in the deepest existing ancestor of `path` and
-/// reattaches the rest, so a file not yet created still compares against
-/// a resolved root. `path` is returned as is if
-/// no ancestor resolves.
-fn resolve_existing(path: &Path) -> PathBuf {
-    let mut rest = Vec::new();
-    let mut dir = path;
-    loop {
-        if let Ok(resolved) = std::fs::canonicalize(dir) {
-            return rest.iter().rev().fold(resolved, |p, c| p.join(c));
-        }
-        match (dir.parent(), dir.file_name()) {
-            (Some(parent), Some(name)) => {
-                rest.push(name.to_os_string());
-                dir = parent;
-            }
-            _ => return path.to_path_buf(),
-        }
-    }
+    check_out_path(path, cwd, Some(vault_path), dirs, &RECOVERY_KEY_OUTPUT)
 }
 
 /// Hands the key to its human by the route `plan` settled on.

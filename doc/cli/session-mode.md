@@ -156,6 +156,8 @@ Four things differ:
 - **`init` is one-shot only.** It creates a vault rather than operating on
   one, which leaves "should the new vault become current?" unanswered, so
   in a session it says so instead of running.
+- **`clone`, `vault import`, `vault backup` and `vault restore` are one-shot
+  only** too, and say so the same way.
 
 A few commands don't need the vault unlocked: `identity enroll`,
 `recipient pending`, `recipient approve` (until its last step),

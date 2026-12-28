@@ -11,6 +11,8 @@ Vault lifecycle:
   vault remove <name>       Forget a vault locally, leaving its files untouched
   vault set-default <name>  Change which vault is used when none is given
   vault import              Copy every entry of a classic-key vault into a new post-quantum one
+  vault backup [name]       Write every entry of a vault to a passphrase-encrypted file
+  vault restore [name]      Fill an empty vault from a backup file
 
 Identity:
   identity add              Register this device's identity and print its public key

@@ -751,7 +751,9 @@ identity (`gage identity add`) and have any *other* recipient add it
 `recovery-paper-key` recipient by default, alongside the device's own key
 (see "Recovery key at `init`" below) — a vault that depends on exactly one
 identity file surviving forever has no real recovery story, regardless of
-where that file lives. A user is free to back up a device's wrapped identity file
+where that file lives. What a person can back up is the vault's contents: `gage
+vault backup` writes its entries to a file that a passphrase opens, with no
+identity needed. A user is free to back up a device's wrapped identity file
 themselves (it's already passphrase-protected ciphertext, so copying it
 isn't unsafe), but that's a manual, user-owned choice, not something
 `gage` automates.
@@ -961,7 +963,8 @@ exit / quit / ^D
 
 Everything else in the command reference works inside a session too —
 not just entry commands. The rule is short enough to state once:
-**every command is available in a session except `init` and `clone`.**
+**every command is available in a session except `init`, `clone`,
+`vault import`, `vault backup` and `vault restore`.**
 
 - **Entry commands** (`show`, `cat`, `ls`, `insert`, `edit`, `rename`,
   `generate`, `search` (aka `grep`), `rm`, `mv`, `cp`, `reindex`) and the
@@ -983,6 +986,9 @@ not just entry commands. The rule is short enough to state once:
   failing as unknown commands. This is the conservative side of a
   reversible choice: making them session-available later is additive,
   taking it away would be breaking.
+- **`vault import`, `vault backup` and `vault restore` are one-shot only.**
+  Each moves a whole vault at once rather than working in the session's,
+  for the same conservative reason.
 
 `--use NAME` still works ad hoc on any of the above against any vault
 already `use`d this session (it'll prompt to unlock if you haven't
@@ -1667,6 +1673,15 @@ gage vault remove <name>             # forgets locally; does not delete the unde
 gage vault info [<name>]             # type, method, recipient count, and type-specific
                                       # detail (for git: remote, dirty/clean)
 gage vault set-default <name>        # changes `current` in global config
+
+gage vault backup [<name>] --out FILE
+gage vault restore [<name>] --in FILE
+
+    Backup writes every current entry to one passphrase-encrypted file;
+    restore fills an empty vault from one, in one commit. The file needs no
+    device identity, is not part of any vault and has its own version
+    (doc/format/backup-v1.md, ADR-0089). Both ask for its passphrase at a
+    terminal and are one-shot only.
 ```
 
 `use` is the one verb for "operate against this vault," in both modes:

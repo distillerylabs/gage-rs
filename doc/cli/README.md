@@ -14,7 +14,7 @@ for people *using* `gage`, not developing it.
 ## Contents
 
 1. [Getting started](getting-started.md): build it, create your first vault, store and read a secret.
-2. [Vaults](vaults.md): creating, cloning, listing, and switching between vaults.
+2. [Vaults](vaults.md): creating, cloning, listing, switching between, and backing up vaults.
 3. [Entries](entries.md): the entry format, and every command that creates, reads, or edits one.
 4. [Addressing entries](addressing-entries.md): how a typed query resolves to an entry, and what happens when it's ambiguous.
 5. [Session mode](session-mode.md): `gage` with no command, which unlocks each vault once for many commands, and `--script`/`--stdin`, which run a list of commands the same way with nobody at the prompt.

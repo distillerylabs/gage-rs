@@ -219,6 +219,8 @@ mod approve_scope_cli_tests;
 #[cfg(test)]
 mod auth_tests;
 #[cfg(test)]
+mod backup_cli_tests;
+#[cfg(test)]
 mod clip_tests;
 #[cfg(test)]
 mod clone_enroll_tests;

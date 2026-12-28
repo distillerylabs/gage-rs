@@ -20,6 +20,7 @@ use crate::registry::{Command, RunCommand};
 
 mod approve;
 mod auth;
+mod backup;
 mod catfmt;
 mod clone;
 mod enroll;
@@ -29,6 +30,7 @@ mod identity;
 mod init;
 mod log;
 mod movecopy;
+mod outpath;
 mod recipient;
 mod recovery;
 mod recoverykey;
@@ -48,13 +50,14 @@ pub(crate) use entry::{session_failure, short_id};
 #[cfg(test)]
 pub(crate) use init::resolve_device_name;
 #[cfg(test)]
+pub(crate) use outpath::path_is_inside;
+#[cfg(test)]
 pub(crate) use recipient::short_hash;
 #[cfg(test)]
 pub(crate) use recovery::LocalIdentityExists;
 #[cfg(test)]
 pub(crate) use recoverykey::{
     MAX_RECOVERY_CONFIRM_ATTEMPTS, RECOVERY_CONFIRM_CHARS, check_recovery_key_out_path,
-    path_is_inside,
 };
 #[cfg(test)]
 pub(crate) use sync::{report_conflicts, sync_line};
@@ -96,6 +99,8 @@ pub fn flags(command: Command) -> Vec<Arg> {
         RecoveryRotate => recovery::rotate_flags(),
         RecoveryVerify => use_only(),
         VaultImport => vault::import_flags(),
+        VaultBackup => backup::backup_flags(),
+        VaultRestore => backup::restore_flags(),
         VaultList | VaultInfo | VaultRemove | VaultSetDefault | GitSetRemote => Vec::new(),
     }
 }
@@ -128,6 +133,8 @@ pub fn long_about(command: Command) -> Option<&'static str> {
         RecoveryRotate => Some(recovery::ROTATE_LONG_ABOUT),
         RecoveryVerify => Some(recovery::VERIFY_LONG_ABOUT),
         VaultImport => Some(vault::IMPORT_LONG_ABOUT),
+        VaultBackup => Some(backup::BACKUP_LONG_ABOUT),
+        VaultRestore => Some(backup::RESTORE_LONG_ABOUT),
         Push | Insert | Show | Cat | Edit | Rename | Generate | Rm | Mv | Cp | Search | Reindex
         | VaultList | VaultInfo | VaultRemove | VaultSetDefault | GitSetRemote | AuthStatus
         | AuthLogout | IdentityList | RecipientList => None,
@@ -193,6 +200,8 @@ pub fn run(
         VaultRemove => vault::remove(matches, io, keys.prompter()),
         VaultSetDefault => vault::set_default(matches, io),
         VaultImport => vault::import(matches, io, keys.prompter()),
+        VaultBackup => backup::backup(matches, io, keys.prompter()),
+        VaultRestore => backup::restore(matches, io, keys.prompter()),
         GitSetRemote => git::set_remote(matches, io),
         AuthLogin => auth::login(matches, io, keys),
         AuthStatus => auth::status(matches, io),
