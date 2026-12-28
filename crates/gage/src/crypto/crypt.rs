@@ -15,8 +15,8 @@ use crate::crypto::KeyKind;
 use crate::crypto::identity::Identity;
 use crate::error::{ErrorKind, HasKind};
 
-/// The log2 scrypt cost identity files are wrapped at: a deliberate number,
-/// not age's default by omission.
+/// The log2 scrypt cost identity files and backups (ADR-0089) are wrapped
+/// at: a deliberate number, not age's default by omission.
 ///
 /// age's interactive default targets about a second; gage uses 19. This is
 /// the only thing between a stolen identity file and an unlimited offline
@@ -384,7 +384,9 @@ pub(crate) fn decrypt_with_limit(
     let mut reader = decryptor
         .decrypt(std::iter::once(identity))
         .map_err(|e| header(e, scrypt_only))?;
-    let mut out = Zeroizing::new(Vec::new());
+    // Sized up front, since a payload is always shorter than its file:
+    // growing the buffer would leave copies of the plaintext behind.
+    let mut out = Zeroizing::new(Vec::with_capacity(ciphertext.len()));
     let read = match limit {
         Some(limit) => (&mut reader).take(limit as u64 + 1).read_to_end(&mut out),
         None => reader.read_to_end(&mut out),
@@ -399,8 +401,8 @@ pub(crate) fn decrypt_with_limit(
     Ok(Some(std::mem::take(&mut *out)))
 }
 
-/// An age scrypt identity for an identity file's passphrase, capped at
-/// [`SCRYPT_MAX_WORK_FACTOR`].
+/// An age scrypt identity for the passphrase of an identity file or a
+/// backup (ADR-0089), capped at [`SCRYPT_MAX_WORK_FACTOR`].
 pub(crate) fn scrypt_identity(passphrase: &str) -> age::scrypt::Identity {
     capped_scrypt_identity(passphrase, SCRYPT_MAX_WORK_FACTOR)
 }

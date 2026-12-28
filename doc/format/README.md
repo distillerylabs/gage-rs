@@ -13,6 +13,13 @@ The version is `[vault].format_version` in each vault's
 `.gage/config.toml`. A reader refuses any version it doesn't implement.
 This build implements 3 and 4, and creates 4.
 
+A vault backup is a separate file with a version of its own, `gage_backup`
+in its header ([ADR-0089](../decisions/0089-backup-file.md)):
+
+| Backup version | Spec | Golden fixture |
+|---|---|---|
+| 1 (current) | [backup-v1.md](backup-v1.md) | [`tests/fixtures/backup-v1/`](../../tests/fixtures/backup-v1/README.md) |
+
 ## The rule
 
 A change to any artifact in the current spec is a **format change**. That
@@ -29,7 +36,9 @@ same change:
    generator kept in the tree, and its own `format_v<N>_*` tests.
 4. **An ADR** that records the change and its migration.
 
-**One exception: a new kind of file in this device's local state.** It
+There are two exceptions.
+
+**A new kind of file in this device's local state.** It
 amends the current spec in place, with an ADR and no bump, when all of these
 hold ([ADR-0088](../decisions/0088-per-vault-tokens.md)):
 
@@ -42,6 +51,19 @@ hold ([ADR-0088](../decisions/0088-per-vault-tokens.md)):
 refuse vaults that haven't changed. The `format_v<N>_*` tests and fixtures
 stay unedited.
 
+**A file that is never part of a vault and carries its own version.** It gets
+its own spec and its own golden fixture, with an ADR and no bump, when all of
+these hold ([ADR-0089](../decisions/0089-backup-file.md)):
+
+- The file is never in a vault or in a device's local state, and nothing in
+  either refers to it.
+- No existing artifact changes, commit-message shapes included.
+- The file states its version where every reader checks it first.
+
+From then on the file follows this rule by itself: a change to what it holds,
+or to what its reader accepts, takes a new version of the file, a new spec
+and a new fixture beside the old ones, and an ADR.
+
 Some things are never format changes: help text, error wording, exit
 codes, and the writer's choice of TOML or YAML whitespace, quoting or
 scalar style. [v3.md](v3.md) lists them.
@@ -53,6 +75,7 @@ Every committed fixture stays on disk, unedited, forever:
 - `format-v2/`, `format-v3/` and `format-v4/` are never regenerated or
   edited.
   `format_v<N>_fixture_is_byte_stable` fails on any change to either.
+- `backup-v1/` is kept the same way, guarded by the `backup_v1_*` tests.
 - After a bump, the old fixture's tests do one of three things: keep
   reading it as they are; are replaced by tests that migrate it and read
   the result; or, when the bump's ADR refuses the old format outright, are
@@ -91,3 +114,7 @@ Every committed fixture stays on disk, unedited, forever:
 - `gage::testsupport::format_v2`, `format_v3` and `format_v4` hold each fixture's
   expected contents and the helper that installs a copy of it into a
   temp directory.
+- `crates/gage/src/backup_v1_tests.rs` covers the golden backup and holds its
+  `#[ignore]`d generator. `gage::testsupport::backup_v1` holds its passphrase
+  and path. `crates/gage/src/vault/backup_tests.rs` covers what a reader
+  refuses.

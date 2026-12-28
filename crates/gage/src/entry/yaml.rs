@@ -361,31 +361,92 @@ impl Entry {
     /// than one document, and a top level that isn't a mapping. An empty
     /// document is an empty entry. A leading byte-order mark is skipped.
     pub fn from_yaml(data: &[u8]) -> Result<Entry, Error> {
-        let text = std::str::from_utf8(data).map_err(|e| parse_error(format!("not UTF-8: {e}")))?;
-        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-
-        let mut loader = YamlLoader::<YamlOwned>::default();
-        loader.early_parse(false);
-        Parser::new_from_str(text)
-            .load(&mut loader, true)
-            .map_err(|e| parse_error(e.to_string()))?;
-        if let Some(e) = loader.error() {
-            return Err(parse_error(e.to_string()));
-        }
-        let mut docs = loader.into_documents();
+        let mut docs = documents(data)?;
         if docs.len() > 1 {
             return Err(parse_error("more than one YAML document".into()));
         }
-        match docs.pop() {
-            None | Some(YamlOwned::BadValue) => Ok(Entry::default()),
+        docs.pop()
+            .map_or_else(|| Ok(Entry::default()), Document::into_entry)
+    }
+}
+
+/// One document of a YAML stream, parsed but not yet read as anything.
+pub(crate) struct Document(YamlOwned);
+
+impl Document {
+    /// The document as an entry, by [`Entry::from_yaml`]'s rules.
+    pub(crate) fn into_entry(self) -> Result<Entry, Error> {
+        match self.0 {
+            YamlOwned::BadValue => Ok(Entry::default()),
             // `~` or `null` alone: yaml.v3 leaves the zero value.
-            Some(YamlOwned::Representation(t, ScalarStyle::Plain, _)) if is_null(&t) => {
+            YamlOwned::Representation(t, ScalarStyle::Plain, _) if is_null(&t) => {
                 Ok(Entry::default())
             }
-            Some(YamlOwned::Mapping(m)) => entry_from(m.into_iter()),
-            Some(_) => Err(parse_error("the top level is not a mapping".into())),
+            YamlOwned::Mapping(m) => entry_from(m.into_iter()),
+            _ => Err(parse_error("the top level is not a mapping".into())),
         }
     }
+
+    /// The document as it is written, for one that isn't an entry.
+    pub(crate) fn into_extra(self) -> Result<Extra, Error> {
+        extra_of(self.0)
+    }
+}
+
+/// Every document in `data`. A leading byte-order mark is skipped.
+pub(crate) fn documents(data: &[u8]) -> Result<Vec<Document>, Error> {
+    load(data, true)
+}
+
+/// The first document in `data`, whatever follows it: a later one that
+/// doesn't parse is not an error here.
+pub(crate) fn first_document(data: &[u8]) -> Result<Option<Document>, Error> {
+    Ok(load(data, false)?.pop())
+}
+
+fn load(data: &[u8], multi: bool) -> Result<Vec<Document>, Error> {
+    let text = std::str::from_utf8(data).map_err(|e| parse_error(format!("not UTF-8: {e}")))?;
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+
+    let mut loader = YamlLoader::<YamlOwned>::default();
+    loader.early_parse(false);
+    Parser::new_from_str(text)
+        .load(&mut loader, multi)
+        .map_err(|e| parse_error(e.to_string()))?;
+    if let Some(e) = loader.error() {
+        return Err(parse_error(e.to_string()));
+    }
+    Ok(loader.into_documents().into_iter().map(Document).collect())
+}
+
+/// `docs`, each ending in a newline, as one stream. The buffer is sized
+/// before it is filled, so growing it leaves no copy behind.
+pub(crate) fn join_documents<D: AsRef<[u8]>>(docs: &[D]) -> Zeroizing<Vec<u8>> {
+    const SEPARATOR: &[u8] = b"---\n";
+    let len = docs
+        .iter()
+        .map(|d| d.as_ref().len() + SEPARATOR.len())
+        .sum();
+    let mut out = Zeroizing::new(Vec::with_capacity(len));
+    for (i, doc) in docs.iter().enumerate() {
+        if i > 0 {
+            out.extend_from_slice(SEPARATOR);
+        }
+        out.extend_from_slice(doc.as_ref());
+    }
+    out
+}
+
+/// A document holding `pairs` in the order given: one that isn't an entry.
+pub(crate) fn mapping(pairs: &[(&str, Extra)]) -> Zeroizing<String> {
+    let mut w = Writer {
+        out: Zeroizing::new(String::new()),
+        q: Quoting::Readable,
+    };
+    for (key, value) in pairs {
+        w.extra_pair(0, key, value);
+    }
+    w.out
 }
 
 fn parse_error(msg: String) -> Error {
@@ -996,6 +1057,117 @@ an_empty_map: {}
     fn a_second_document_is_refused() {
         let err = Entry::from_yaml(b"title: a\n---\ntitle: b\n").unwrap_err();
         assert!(matches!(err, Error::Parse(_)), "{err}");
+    }
+
+    /// `entries` as one stream, read back document by document.
+    fn through_a_stream(entries: &[Entry]) -> Vec<Entry> {
+        let docs: Vec<Vec<u8>> = entries
+            .iter()
+            .map(|e| e.to_yaml().unwrap().to_vec())
+            .collect();
+        documents(&join_documents(&docs))
+            .unwrap()
+            .into_iter()
+            .map(|d| d.into_entry().unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn a_stream_of_entries_round_trips() {
+        let mut unknown = design_doc_entry();
+        unknown.extra = [
+            ("a_flag".to_string(), Extra::Plain("0x1F".into())),
+            ("a_note".to_string(), Extra::Text("x\n---\ny".into())),
+            (
+                "a_map".to_string(),
+                Extra::Map(vec![(
+                    "k".into(),
+                    Extra::Seq(vec![Extra::Plain("1".into())]),
+                )]),
+            ),
+        ]
+        .into();
+        let no_dates = only_value("neither created nor updated");
+        let entries = [unknown, no_dates, Entry::default(), design_doc_entry()];
+        assert_eq!(through_a_stream(&entries), entries);
+        assert_eq!(through_a_stream(&entries[..1]), entries[..1]);
+    }
+
+    // What ends a document or starts one, in every string an entry holds,
+    // next to other documents it could run into.
+    #[test]
+    fn a_stream_keeps_hostile_strings_inside_their_own_document() {
+        let mut strings = hostile();
+        strings.extend(
+            [
+                "a\n---\nb",
+                "a\n...\nb",
+                "---\ntitle: forged\n",
+                "a\n---",
+                "a\n...\n",
+                "a\n--- \nb\n\n",
+                "a\n%YAML 1.2\n---\n",
+                "a\tb\nc",
+                "\n\na\n\n\n",
+                "\u{feff}---\na",
+            ]
+            .map(String::from),
+        );
+        let entries: Vec<Entry> = strings
+            .iter()
+            .map(|s| Entry {
+                title: s.clone(),
+                description: s.clone(),
+                updated_by: s.clone(),
+                value: s.clone(),
+                fields: [(s.clone(), s.clone())].into(),
+                extra: [(format!("x{s}"), Extra::Text(s.clone()))].into(),
+                ..Entry::default()
+            })
+            .collect();
+        let back = through_a_stream(&entries);
+        assert_eq!(back.len(), entries.len());
+        for (got, want) in back.iter().zip(&entries) {
+            assert_eq!(got, want, "{:?}", want.value);
+        }
+        // And as the last thing in a document: a value with nothing after
+        // it but the next document's marker.
+        let last: Vec<Entry> = strings.iter().map(|s| only_value(s)).collect();
+        assert_eq!(through_a_stream(&last), last);
+    }
+
+    // The first document can be read without understanding the rest.
+    #[test]
+    fn the_first_document_is_read_alone() {
+        let doc = first_document(b"a: 1\nb: \"two\"\n---\n\t{[ not yaml\n").unwrap();
+        assert_eq!(
+            doc.unwrap().into_extra().unwrap(),
+            Extra::Map(vec![
+                ("a".into(), Extra::Plain("1".into())),
+                ("b".into(), Extra::Text("two".into())),
+            ])
+        );
+        assert!(documents(b"a: 1\n---\n\t{[ not yaml\n").is_err());
+        assert!(first_document(b"").unwrap().is_none());
+    }
+
+    #[test]
+    fn a_mapping_document_quotes_its_text_and_round_trips() {
+        for s in hostile() {
+            let doc = mapping(&[
+                ("count", Extra::Plain("1".into())),
+                ("name", Extra::Text(s.clone())),
+            ]);
+            assert!(doc.starts_with("count: 1\n"), "{:?}", *doc);
+            let back = first_document(doc.as_bytes()).unwrap().unwrap();
+            assert_eq!(
+                back.into_extra().unwrap(),
+                Extra::Map(vec![
+                    ("count".into(), Extra::Plain("1".into())),
+                    ("name".into(), Extra::Text(s)),
+                ])
+            );
+        }
     }
 
     #[test]
