@@ -7,6 +7,12 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html) as
 
 ## [Unreleased]
 
+## [0.5.2](https://github.com/distillerylabs/gage-rs/compare/v0.5.1...v0.5.2) - 2026-12-28
+
+### Other
+
+- Bump the cargo-dependencies group with 3 updates
+
 ## [0.5.1](https://github.com/distillerylabs/gage-rs/compare/v0.5.0...v0.5.1) - 2026-12-28
 
 ### Other
