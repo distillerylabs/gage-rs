@@ -7,6 +7,12 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html) as
 
 ## [Unreleased]
 
+## [0.5.3](https://github.com/distillerylabs/gage-rs/compare/v0.5.2...v0.5.3) - 2026-12-30
+
+### Other
+
+- Fold generate into insert as -g/--generate
+
 ## [0.5.2](https://github.com/distillerylabs/gage-rs/compare/v0.5.1...v0.5.2) - 2026-12-28
 
 ### Other
