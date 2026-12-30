@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Entry CRUD on one vault: every insert mode, show/cat/ls/search, edit and
-# rename, generate, rm, the query resolution order and ambiguity.
+# rename, insert -g, rm, the query resolution order and ambiguity.
 source "$(dirname "$0")/../qa-env.sh"
 scenario 02-entries
 
@@ -127,18 +127,36 @@ expect_out '^prompted-v$'
 g alice -i "$(unlock alice)" -- rename Renamed Tmpl
 expect_exit 1
 
-step "generate: length, alphabet, minimum, never printed"
-g alice -i "$(unlock alice)" -- generate Gen -l 12 --no-symbols
+step "insert -g: length, alphabet, minimum, never printed"
+g alice -i "$(unlock alice)" -- insert Gen -g -l 12 --no-symbols
 expect_exit 0
 GEN_OUT="$OUT$ERR"
 g alice -i "$(unlock alice)" -- show Gen
 expect_out '^[A-Za-z0-9]{12}$'
-expect_true "generate never printed the value" bash -c "! grep -qF -- '$OUT' <<<'$GEN_OUT'"
-g alice -i "$(unlock alice)" -- generate Short -l 7
+expect_true "insert -g never printed the value" bash -c "! grep -qF -- '$OUT' <<<'$GEN_OUT'"
+g alice -i "$(unlock alice)" -- insert Short -g -l 7
 expect_exit 2
-g alice -i "$(unlock alice)" -- generate Gen2
+g alice -i "$(unlock alice)" -- insert Gen2 -g
 g alice -i "$(unlock alice)" -- show Gen2
 expect_out '^.{24}$'
+
+step "insert -g: with fields, in the editor, and what it refuses"
+g alice -i "$(unlock alice)" -- insert GenF -g -l 32 --field user=me -q
+expect_exit 0
+g alice -i "$(unlock alice)" -- show GenF --field user
+expect_out '^me$'
+g alice -i "$(unlock alice)" -- insert GenE -g -l 20 -e
+expect_exit 0
+g alice -i "$(unlock alice)" -- show GenE
+expect_out '^.{20}$'
+g alice -i "$(unlock alice)" -- insert GenM -m -c
+expect_exit 2
+g alice -i "$(unlock alice)" -- insert GenQ -g -l 5000 -q
+expect_exit 2
+g alice -i "$(unlock alice)" -- show GenQ
+expect_exit 3
+g alice -- generate GenX
+expect_exit 2
 
 step "rm deletes; the entry is gone"
 g alice -i "$(unlock alice)" -- rm Renamed

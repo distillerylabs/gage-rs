@@ -147,7 +147,7 @@ fn use_unregistered_vault_fails_before_prompting_for_a_passphrase() {
         &["show", "x", "--use", "ghost"],
         &["edit", "x", "--use", "ghost"],
         &["rename", "x", "y", "--use", "ghost"],
-        &["generate", "x", "--use", "ghost"],
+        &["insert", "x", "-g", "--use", "ghost"],
         &["insert", "x", "-e", "--use", "ghost"],
     ] {
         let prompter = FakePrompter::new();

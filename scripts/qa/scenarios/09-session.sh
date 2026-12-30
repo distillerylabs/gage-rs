@@ -21,7 +21,7 @@ expect_out '^Alpha '
 expect_true "the passphrase was asked for at most once" test "$(grep -c 'Enter passphrase' <<<"$ERR")" -le 1
 
 step "writes in a script, then reads them back"
-g alice -e "$PP" -i "$(lines 'generate Gamma -l 16' 'rename Gamma Delta' 'show Delta' 'rm Delta')" -- --stdin
+g alice -e "$PP" -i "$(lines 'insert Gamma -g -l 16' 'rename Gamma Delta' 'show Delta' 'rm Delta')" -- --stdin
 expect_exit 0
 expect_out '^.{16}$'
 
@@ -84,9 +84,9 @@ g dave -i "$(lines "$(pw dave)" "$(pw dave)")" -- identity add --device dave-lap
 DAVE_KEY="$(grep -oE 'age1[0-9a-z]{58,}' <<<"$OUT$ERR" | head -1)"
 g alice -i "$(unlock alice)" -- recipient add "$DAVE_KEY" --device dave-laptop
 g bob -- pull
-g bob -e "GAGE_PASSPHRASE=$(pw bob)" -i "$(lines 'generate FromScript')" -- --stdin
+g bob -e "GAGE_PASSPHRASE=$(pw bob)" -i "$(lines 'insert FromScript -g')" -- --stdin
 expect_exit 1
-g bob -e "GAGE_PASSPHRASE=$(pw bob)" -i "$(lines 'generate FromScript' 'show Alpha')" -- --stdin --yes
+g bob -e "GAGE_PASSPHRASE=$(pw bob)" -i "$(lines 'insert FromScript -g' 'show Alpha')" -- --stdin --yes
 expect_exit 0
 expect_out '^a-value$'
 

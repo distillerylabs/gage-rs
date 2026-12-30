@@ -233,7 +233,7 @@ new_vault alice personal ""
 put alice Wifi wifi-pass -u personal
 put alice Bank bank-pass -u personal
 put alice Plain p1
-g alice -i "$(unlock alice)" -- generate Gen -l 12
+g alice -i "$(unlock alice)" -- insert Gen -g -l 12
 expect_exit 0
 g alice -i "$(unlock alice)" -e 'QA_EDIT_EXPR=s/^value: .*/value: p1-edited/' -- edit Plain
 expect_exit 0

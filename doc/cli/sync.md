@@ -19,8 +19,8 @@ sync commands say it is local-only.
   you are offline is worse than showing one that might be stale. If another
   `gage` process is in the middle of a write, the catch-up is skipped
   silently rather than making your read wait.
-- **After every write** (`insert`, `edit`, `generate`, `rename`, `rm`,
-  `mv`, `cp`, `recipient add`/`remove`/`approve`/`deny`), gage pushes
+- **After every write** (`insert`, `edit`, `rename`, `rm`, `mv`,
+  `cp`, `recipient add`/`remove`/`approve`/`deny`), gage pushes
   straight after the commit. When nothing has diverged this is invisible.
   If the push fails because you are offline, nothing is lost: the commit
   already exists locally, like any git repository with unpushed commits,

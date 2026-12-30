@@ -176,10 +176,10 @@ fn session_edit_updates_index_without_reindex() {
     assert!(!tail.contains("ProtonMail"), "{tail}");
 }
 
-// generate updates the index too (insert's sibling), and a vault touched
+// insert -g updates the index too, and a vault touched
 // with --use gets its own.
 #[test]
-fn session_generate_and_use_flag_keep_their_indexes_current() {
+fn session_insert_generate_and_use_flag_keep_their_indexes_current() {
     let env = Env::new();
     env.init("personal", &[]);
     env.init("work", &[]);
@@ -187,7 +187,7 @@ fn session_generate_and_use_flag_keep_their_indexes_current() {
         "use personal",
         PASSPHRASE,
         "ls",
-        "generate Fresh",
+        "insert -g Fresh",
         "ls",
         "ls --use work",
         PASSPHRASE,
@@ -199,7 +199,7 @@ fn session_generate_and_use_flag_keep_their_indexes_current() {
     let rows = session_rows(&r.stdout);
     let generated = rows
         .iter()
-        .position(|l| l.contains("gage: generated"))
+        .position(|l| l.contains("gage: inserted \"Fresh\""))
         .unwrap();
     assert!(rows[generated + 1].starts_with("Fresh  "), "{rows:?}");
     let last = rows.iter().rposition(|l| l.starts_with("Jira  ")).unwrap();

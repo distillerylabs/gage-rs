@@ -45,7 +45,7 @@ impl Destination {
     /// anyone asked for. Allowing it later is additive.
     ///
     /// Separate from [`emit_secret`] so a command asks before it does
-    /// anything: `generate` would otherwise leave a new secret in the vault
+    /// anything: `insert -g` would otherwise leave a new secret in the vault
     /// behind a message saying the command failed, and `show` would ask
     /// for a passphrase only to refuse.
     pub(super) fn from_matches(matches: &ArgMatches) -> Result<Destination, CliError> {
@@ -58,6 +58,15 @@ impl Destination {
             (false, true) => Ok(Destination::Qr),
             (false, false) => Ok(Destination::Print),
         }
+    }
+}
+
+/// Refuses a value `dest` can't take. For a command that writes the value
+/// before delivering it, so the refusal comes before the write.
+pub(super) fn check_secret(value: &str, dest: Destination) -> Result<(), CliError> {
+    match dest {
+        Destination::Qr => qr::render_qr(value).map(drop),
+        Destination::Print | Destination::Clipboard => Ok(()),
     }
 }
 
@@ -108,7 +117,7 @@ fn copy_secret(io: &mut Io, keys: &Keys, value: &str) -> Result<(), CliError> {
         io.stderr,
         "gage: copied to clipboard; clears in {shown} — Ctrl-C to clear now."
     );
-    // What the command printed (generate's confirmation) is out before it
+    // What the command printed (insert's confirmation) is out before it
     // blocks.
     let _ = io.stdout.flush();
     (io.clipboard_wait)(timeout);

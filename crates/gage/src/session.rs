@@ -575,7 +575,7 @@ impl<'a> Session<'a> {
     }
 
     /// Like [`Session::note_entry`] for a write that returned only an id
-    /// (`insert`, `generate`, `rename`): reads that one entry, and only if
+    /// (`insert`, `rename`): reads that one entry, and only if
     /// the vault is indexed, so the cached dates are exactly the stored
     /// ones. It can't fail the write it follows: if the entry can't be
     /// read back, the index is dropped, and the next list rebuilds it and

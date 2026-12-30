@@ -50,6 +50,7 @@ because gage reads no further than the end of the line it asked for.
 ```
 gage insert <title> [--description TEXT]
                     [-m | --value-stdin | -e]
+                    [-g [-l N | --length N] [--no-symbols] [-c | -q]]
                     [--field NAME=VALUE ...]
                     [-f | --force] [-u NAME]
 ```
@@ -57,7 +58,7 @@ gage insert <title> [--description TEXT]
 Creates an entry and commits it. It prints `gage: inserted "<title>"
 (<id>)`.
 
-**The value** comes from one of three places, after the vault is unlocked
+**The value** comes from one of these places, after the vault is unlocked
 (so a wrong passphrase never makes you type a secret for nothing):
 
 - by default, a prompt: masked, like the passphrase;
@@ -65,11 +66,15 @@ Creates an entry and commits it. It prints `gage: inserted "<title>"
   that is Ctrl-D at the start of a line;
 - `--value-stdin`: stdin, verbatim, with exactly one trailing newline (`\n`
   or `\r\n`) removed, so `echo secret | gage ...` stores `secret` while a
-  value that really ends in a blank line keeps it.
+  value that really ends in a blank line keeps it;
+- `-g`/`--generate`: drawn at random, see
+  [Generating a value](#generating-a-value);
+- `-e`/`--edit`: your editor, described below.
 
-`-m`, `--value-stdin` and `-e` are mutually exclusive: two of them together
-are a usage error (exit `2`), reported before anything is read. A value
-read from stdin must be UTF-8.
+`-m`, `--value-stdin` and `-e` are mutually exclusive, and `-g` can't be
+combined with `-m` or `--value-stdin`: such a pair is a usage error (exit
+`2`), reported before anything is read. A value read from stdin must be
+UTF-8.
 
 **Fields** are structured key/value metadata stored alongside the value.
 `--field NAME=VALUE` (repeatable) splits on the first `=`, so a value may
@@ -89,7 +94,8 @@ inserted, including a changed title, which is then the one the duplicate
 check uses. It is the one insert mode that can set fields alongside a
 multi-line value. Nothing is written, and the command exits `2`, if the
 file comes back unchanged, or with `value` and `fields` both still empty
-(a title or description alone is not something to save). See
+(a title or description alone is not something to save). With `-g` the
+template opens with the generated value, and an unchanged file is saved. See
 [`gage edit`](#gage-edit-query) for how `$EDITOR` is run and where the
 file lives.
 
@@ -100,22 +106,29 @@ by id.
 `created` and `updated` are set to now, and `updated_by` to this device's
 name.
 
-## `gage generate <title>`
+### Generating a value
 
-```
-gage generate <title> [-l N | --length N] [--no-symbols]
-                      [--description TEXT] [-f | --force] [-u NAME]
-```
+`-g`/`--generate` draws the value from the operating system's secure random
+source: 24 characters by default, from letters, digits and `!@#$%^&*-_=+`
+(a set unlikely to need escaping in a shell, a URL or a CSV).
 
-Like `insert`, with the value drawn at random from the operating system's
-secure random source: 24 characters by default, from letters, digits and
-`!@#$%^&*-_=+` (a set unlikely to need escaping in a shell, a URL or a
-CSV). `--no-symbols` draws from letters and digits only. `-l` sets the
-length; below 8 is refused (exit `2`) before anything is unlocked, since a
-shorter value is too weak to be worth generating.
+- `--no-symbols` draws from letters and digits only.
+- `-l`/`--length` sets the length. Below 8 is refused (exit `2`) before
+  anything is unlocked, since a shorter value is too weak to be worth
+  generating.
+- `-c` and `-q` hand the new value over; see
+  [Copying and QR codes](#copying-and-qr-codes).
 
-It prints `gage: generated "<title>" (<id>)`, and never the value: a fresh
-secret doesn't belong in your scrollback. Read it back with `gage show`.
+These four need `-g`, and are a usage error without it.
+
+The value is never printed: a fresh secret doesn't belong in your
+scrollback. Read it back with `gage show`.
+
+`-g` works with `--field`, to store a username beside the new password, or
+with `-e`, which opens the template with the value already filled in.
+Whatever you save is inserted, even if you change nothing. To back out,
+clear the value (and leave `fields` empty), or make the editor exit with an
+error (`:cq` in vim).
 
 ## `gage show <query>`
 
@@ -132,11 +145,11 @@ doesn't have exits `3` (`not-found`), listing the field names it does have
 
 ### Copying and QR codes
 
-`show` and `generate` take two flags that deliver a secret without putting
+`show` and `insert -g` take two flags that deliver a secret without putting
 it in your scrollback. They are exclusive: nothing prints the value
-alongside either one, and `-c` with `-q` is refused (exit `2`). `generate`
-checks that before it writes anything, so a refused run never leaves a new
-secret in the vault.
+alongside either one, and `-c` with `-q` is refused (exit `2`). `insert -g`
+checks that, and that the value fits a QR code, before it writes anything,
+so a refused run never leaves a new secret in the vault.
 
 - **`-c`/`--clip`** copies the value to the clipboard and says so on
   stderr; nothing reaches stdout. One-shot, it writes `gage: copied to
@@ -168,8 +181,9 @@ secret in the vault.
   wanted one piece. An empty value, or one too long for a QR code, is
   refused (exit `2`).
 
-With `-c`, `show --field NAME` copies that field, and `generate -c`
-copies the new value and still prints `gage: generated "<title>" (<id>)`.
+With `-c`, `show --field NAME` copies that field, and `insert -g
+-c` copies the new value, as saved if you also used `-e`, and still prints
+`gage: inserted "<title>" (<id>)`.
 
 ## `gage cat <query>`
 

@@ -1,6 +1,6 @@
 //! The entry commands: `insert`, `show`, `cat`, `edit`, `rename`,
-//! `generate`, `rm`, `ls`, `search` and `reindex`. One-shot, each resolves its vault, unlocks
-//! it, does one thing and drops the identity; in a session it borrows the
+//! `rm`, `ls`, `search` and `reindex`. One-shot, each resolves its vault,
+//! unlocks it, does one thing and drops the identity; in a session it borrows the
 //! key the session holds instead (see [`Keys`]). What they do lives in the
 //! library; this is flags, input modes and rendering. Every query goes
 //! through the library's one resolver. An ambiguous one fails listing its
@@ -65,11 +65,25 @@ fn force_flag(help: &'static str) -> Arg {
         .help(help)
 }
 
+/// The `insert` flags that read the value from stdin.
+const STDIN_MODES: [&str; 2] = ["multiline", "value-stdin"];
+
+/// Makes `arg` a usage error without `-g`. The conflicts are not
+/// redundant: clap waives a `requires` whose target conflicts with an
+/// argument that is present, so `insert -m -c` would drop the `-c`.
+fn needs_generate(arg: Arg) -> Arg {
+    arg.requires("generate").conflicts_with_all(STDIN_MODES)
+}
+
 pub fn insert_flags() -> Vec<Arg> {
     vec![
+        needs_generate(clip_flag(
+            "with -g, copy the value to the clipboard, and clear it after a timeout",
+        )),
         description_flag(),
-        // One of the three ways to supply the value, and the one that
-        // also sets fields, so it excludes the other two and --field.
+        // One of the ways to supply the value, and the one that
+        // also sets fields, so it excludes the stdin modes and --field.
+        // With -g, the template opens with the generated value.
         Arg::new("edit")
             .short('e')
             .long("edit")
@@ -86,12 +100,37 @@ pub fn insert_flags() -> Vec<Arg> {
                 "set a structured field as NAME=VALUE (repeatable; mutually exclusive with -e/--edit)",
             ),
         force_flag("allow inserting a duplicate title"),
+        Arg::new("generate")
+            .short('g')
+            .long("generate")
+            .action(ArgAction::SetTrue)
+            .conflicts_with_all(STDIN_MODES)
+            .help("draw a random value instead of asking for one"),
+        needs_generate(
+            Arg::new("length")
+                .short('l')
+                .long("length")
+                .value_name("N")
+                .value_parser(clap::value_parser!(usize))
+                .help(format!(
+                    "with -g, length of the value (default {}, minimum {})",
+                    generate::DEFAULT_LENGTH,
+                    generate::MIN_LENGTH
+                )),
+        ),
         Arg::new("multiline")
             .short('m')
             .long("multiline")
             .action(ArgAction::SetTrue)
             .conflicts_with("value-stdin")
             .help("read the value as multiple lines from the terminal until EOF"),
+        needs_generate(
+            Arg::new("no-symbols")
+                .long("no-symbols")
+                .action(ArgAction::SetTrue)
+                .help("with -g, draw from letters and digits only"),
+        ),
+        needs_generate(qr_flag("with -g, render the value as a QR code")),
         use_flag(),
         Arg::new("value-stdin")
             .long("value-stdin")
@@ -115,30 +154,6 @@ pub fn show_flags() -> Vec<Arg> {
 pub fn rename_flags() -> Vec<Arg> {
     vec![
         force_flag("allow renaming to a duplicate title"),
-        use_flag(),
-    ]
-}
-
-pub fn generate_flags() -> Vec<Arg> {
-    vec![
-        clip_flag("copy the generated value to the clipboard, and clear it after a timeout"),
-        description_flag(),
-        force_flag("allow inserting a duplicate title"),
-        Arg::new("length")
-            .short('l')
-            .long("length")
-            .value_name("N")
-            .value_parser(clap::value_parser!(usize))
-            .help(format!(
-                "length of the generated value (default {}, minimum {})",
-                generate::DEFAULT_LENGTH,
-                generate::MIN_LENGTH
-            )),
-        Arg::new("no-symbols")
-            .long("no-symbols")
-            .action(ArgAction::SetTrue)
-            .help("draw from letters and digits only"),
-        qr_flag("render the generated value as a QR code"),
         use_flag(),
     ]
 }
@@ -324,10 +339,12 @@ pub fn insert(matches: &ArgMatches, io: &mut Io, keys: &mut Keys) -> Result<(), 
             "-m/--multiline and --value-stdin read stdin to EOF, which is this session's own input; use -e/--edit here, or run `gage insert` from your shell",
         ));
     }
-    if matches.get_flag("edit") {
-        return insert_edit(matches, io, keys, title);
-    }
     // Everything knowable from the flags fails before any unlock.
+    let dest = Destination::from_matches(matches)?;
+    let generated = generated_value(matches)?;
+    if matches.get_flag("edit") {
+        return insert_edit(matches, io, keys, title, generated, dest);
+    }
     let fields = parse_field_flags(
         &matches
             .get_many::<String>("field")
@@ -339,9 +356,13 @@ pub fn insert(matches: &ArgMatches, io: &mut Io, keys: &mut Keys) -> Result<(), 
     let prompter = keys.prompter();
     // Unlock first, then ask for the value: a wrong passphrase must not
     // make anyone type a secret for nothing.
-    let id = keys.with_vault(matches, io, |io, vault, identity| {
-        let value = read_value(matches, io, prompter, title)?;
-        vault
+    let (id, value) = keys.with_vault(matches, io, |io, vault, identity| {
+        let value = match generated {
+            Some(value) => value,
+            None => read_value(matches, io, prompter, title)?,
+        };
+        secretout::check_secret(&value, dest)?;
+        let id = vault
             .insert(
                 identity,
                 NewEntry {
@@ -357,28 +378,62 @@ pub fn insert(matches: &ArgMatches, io: &mut Io, keys: &mut Keys) -> Result<(), 
                 matches.get_flag("force"),
                 prompter,
             )
-            .map_err(write_failure)
+            .map_err(write_failure)?;
+        Ok((id, value))
     })?;
     keys.refresh(matches, id);
+    inserted(io, keys, title, id, &value, dest)
+}
+
+/// The value `-g` asks for, drawn by the library; `None` without `-g`.
+fn generated_value(matches: &ArgMatches) -> Result<Option<Zeroizing<String>>, CliError> {
+    if !matches.get_flag("generate") {
+        return Ok(None);
+    }
+    let value = generate::generate_value(GenerateOptions {
+        length: matches.get_one::<usize>("length").copied().unwrap_or(0),
+        no_symbols: matches.get_flag("no-symbols"),
+    })?;
+    Ok(Some(Zeroizing::new(value)))
+}
+
+/// Confirms an insert, then sends the value where `-c` or `-q` asked. The
+/// confirmation never includes the value: a fresh secret nobody has read
+/// yet is the last thing that belongs in a scrollback. It comes first, so
+/// a one-shot `-c` has said what it did before it blocks.
+fn inserted(
+    io: &mut Io,
+    keys: &Keys,
+    title: &str,
+    id: Uuid,
+    value: &str,
+    dest: Destination,
+) -> Result<(), CliError> {
     out(io, &[format!("gage: inserted \"{title}\" ({id})")]);
-    Ok(())
+    match dest {
+        Destination::Print => Ok(()),
+        dest => secretout::emit_secret(io, keys, value, dest),
+    }
 }
 
 /// `insert -e`: the template (title and description from the command line,
-/// value and fields empty) goes through `$EDITOR`, and what comes back is
-/// inserted, under the edited title for both the entry and the
+/// fields empty, the value empty or the one `-g` drew) goes through
+/// `$EDITOR`, and what comes back is inserted, under the edited title for both the entry and the
 /// duplicate-title check. Nothing is written if the file comes back
 /// unchanged, or with value and fields both still empty (git commit's
 /// "empty message aborts" convention; a title or description alone is not
-/// something to save).
+/// something to save). With `-g` an unchanged file is saved: it holds the
+/// generated value (ADR-0090).
 fn insert_edit(
     matches: &ArgMatches,
     io: &mut Io,
     keys: &mut Keys,
     title: &str,
+    generated: Option<Zeroizing<String>>,
+    dest: Destination,
 ) -> Result<(), CliError> {
     let prompter = keys.prompter();
-    let (id, title) = keys.with_vault(matches, io, |io, vault, identity| {
+    let (id, title, value) = keys.with_vault(matches, io, |io, vault, identity| {
         let now = Timestamp::now();
         let stub = Entry {
             title: title.to_string(),
@@ -389,16 +444,20 @@ fn insert_edit(
             created: Some(now),
             updated: Some(now),
             updated_by: identity.device().to_string(),
+            value: generated.as_deref().cloned().unwrap_or_default(),
             ..Entry::default()
         };
         let edited = editor::edit_yaml(io.editor.as_deref(), &stub)?;
         let e = edited.entry;
-        if edited.unchanged || (e.value.is_empty() && e.fields.is_empty()) {
+        let untouched = edited.unchanged && generated.is_none();
+        if untouched || (e.value.is_empty() && e.fields.is_empty()) {
             return Err(fail(
                 ExitCode::Usage,
                 "insert -e aborted: nothing to save (the file was unchanged, or value and fields were both left empty)",
             ));
         }
+        let value = Zeroizing::new(e.value.clone());
+        secretout::check_secret(&value, dest)?;
         let id = vault
             .insert(
                 identity,
@@ -413,11 +472,10 @@ fn insert_edit(
                 prompter,
             )
             .map_err(write_failure)?;
-        Ok((id, e.title))
+        Ok((id, e.title, value))
     })?;
     keys.refresh(matches, id);
-    out(io, &[format!("gage: inserted \"{title}\" ({id})")]);
-    Ok(())
+    inserted(io, keys, &title, id, &value, dest)
 }
 
 /// The entry's value, from whichever mode was chosen: stdin verbatim minus
@@ -607,51 +665,6 @@ pub fn rm(matches: &ArgMatches, io: &mut Io, keys: &mut Keys) -> Result<(), CliE
     keys.forget(matches, id);
     out(io, &[format!("gage: removed {id}")]);
     Ok(())
-}
-
-// --- generate ---------------------------------------------------------------
-
-/// Like `insert`, with the value drawn by the library. The confirmation
-/// never includes the value: a fresh secret nobody has read yet is the last
-/// thing that belongs in a scrollback. `-c` and `-q` are how it gets out
-/// without landing there.
-pub fn generate(matches: &ArgMatches, io: &mut Io, keys: &mut Keys) -> Result<(), CliError> {
-    // Asked before anything is drawn or written: failing after the commit
-    // would leave a new secret in the vault behind an error message.
-    let dest = Destination::from_matches(matches)?;
-    let title = arg(matches, "title");
-    // Drawn first, so a too-short length is refused before any unlock.
-    let value = Zeroizing::new(generate::generate_value(GenerateOptions {
-        length: matches.get_one::<usize>("length").copied().unwrap_or(0),
-        no_symbols: matches.get_flag("no-symbols"),
-    })?);
-    let prompter = keys.prompter();
-    let id = keys.with_vault(matches, io, |_, vault, identity| {
-        vault
-            .insert(
-                identity,
-                NewEntry {
-                    title: title.to_string(),
-                    description: matches
-                        .get_one::<String>("description")
-                        .cloned()
-                        .unwrap_or_default(),
-                    value: value.to_string(),
-                    ..NewEntry::default()
-                },
-                matches.get_flag("force"),
-                prompter,
-            )
-            .map_err(write_failure)
-    })?;
-    keys.refresh(matches, id);
-    out(io, &[format!("gage: generated \"{title}\" ({id})")]);
-    // Only when a destination was asked for, and after the confirmation,
-    // so a one-shot -c has said what it did before it blocks.
-    match dest {
-        Destination::Print => Ok(()),
-        dest => secretout::emit_secret(io, keys, &value, dest),
-    }
 }
 
 // --- ls ---------------------------------------------------------------------

@@ -109,7 +109,7 @@ fn write_verbs() -> Vec<(&'static str, Write)> {
 
 // Every write verb,
 // since the requirement is that the precondition runs on all of them.
-// `generate` writes through `insert`. The dirtied entry is one the write
+// The dirtied entry is one the write
 // never touches, so a surviving change can only be the stale one folded in.
 #[test]
 fn dirty_work_tree_is_reset_before_any_subsequent_write() {

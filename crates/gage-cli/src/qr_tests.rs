@@ -1,4 +1,4 @@
-//! `-q/--qr`: the renderer, and `show`/`generate` drawing a code instead
+//! `-q/--qr`: the renderer, and `show`/`insert -g` drawing a code instead
 //! of printing the value. "The code encodes exactly this value" is checked
 //! by turning the render back into its module grid and comparing it with
 //! the crate's own grid for the same value.
@@ -9,10 +9,11 @@
 use crate::exitcode::ExitCode;
 use qrcode::{Color, QrCode};
 
+use crate::editor::fake::{Action, FakeEditor, Set};
 use crate::entry_tests::env_with_vault;
 use crate::qr::{QR_BOTH, QR_BOTTOM, QR_LEVEL, QR_NEITHER, QR_QUIET_ZONE, QR_TOP, render_qr};
 
-/// The rendered code's lines out of a command's stdout. `generate -q`
+/// The rendered code's lines out of a command's stdout. `insert -g -q`
 /// prints its confirmation first, which names the entry, not the value.
 /// Keeping only lines built from the four glyphs points the grid at the
 /// symbol either way, and a value leaked onto a line of its own would
@@ -176,7 +177,7 @@ fn render_qr_rejects_a_value_too_long_to_encode() {
     assert!(err.to_string().contains("too long"), "{err}");
 }
 
-// --- show / generate -q ---------------------------------------------------------
+// --- show / insert -g -q --------------------------------------------------------
 
 // -q renders *instead of*
 // printing: a code with the secret written under it defeats itself.
@@ -220,14 +221,38 @@ fn show_field_qr_encodes_only_that_field() {
 // The code is
 // the value that was stored, and the value itself is printed nowhere.
 #[test]
-fn generate_qr_renders_without_printing_the_value() {
+fn insert_generate_qr_renders_without_printing_the_value() {
     let env = env_with_vault();
-    let r = env.cmd_ok(&["generate", "GitHub", "-q"]);
+    let r = env.cmd_ok(&["insert", "GitHub", "-g", "-q"]);
     let stored = env.only_entry("personal").1.value;
     assert!(!r.stdout.contains(&stored), "{}", r.stdout);
     assert!(!r.stderr.contains(&stored), "{}", r.stderr);
-    assert!(r.stdout.contains("generated"), "{}", r.stdout);
+    assert!(r.stdout.contains("inserted"), "{}", r.stdout);
     assert_eq!(decode_rendered_qr(&r.stdout), reference_grid(&stored));
+}
+
+// Found out before the write: a failure after the commit would leave a new
+// secret in the vault behind an error message.
+#[test]
+fn insert_generate_qr_that_cannot_be_drawn_writes_nothing() {
+    let env = env_with_vault();
+    let commits = env.commits("personal");
+
+    let long = env.cmd(&["insert", "Long", "-g", "-l", "5000", "-q"]);
+    assert_eq!(long.code, ExitCode::Usage, "{}", long.stderr);
+    assert!(long.stderr.contains("too long"), "{}", long.stderr);
+
+    // Emptied in the editor, with a field to save.
+    let fake = FakeEditor::new(Action::Set(&[
+        Set::Value(""),
+        Set::Fields(&[("user", "me")]),
+    ]));
+    env.set_editor(&fake);
+    let empty = env.cmd(&["insert", "Empty", "-g", "-e", "-q"]);
+    assert_eq!(empty.code, ExitCode::Usage, "{}", empty.stderr);
+
+    assert!(env.entries("personal").is_empty());
+    assert_eq!(env.commits("personal"), commits);
 }
 
 // An empty value is a usage error through the command too, not an empty

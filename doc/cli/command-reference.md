@@ -72,12 +72,11 @@ Details: [Identities and recipients](identities-and-recipients.md), [Adding a de
 
 | Command | Description |
 |---|---|
-| `insert <title> [--use NAME] [--description TEXT] [-m\|--multiline \| --value-stdin \| -e\|--edit] [--field NAME=VALUE]... [-f\|--force]` | Create a new entry. |
+| `insert <title> [--use NAME] [--description TEXT] [-m\|--multiline \| --value-stdin \| -e\|--edit] [-g\|--generate [-l\|--length N] [--no-symbols] [-c\|--clip \| -q\|--qr]] [--field NAME=VALUE]... [-f\|--force]` | Create a new entry, with `-g` from a randomly generated value. |
 | `show <query> [--use NAME] [-c\|--clip] [-q\|--qr] [--field NAME]` | Print an entry's value (or one field). |
 | `cat <query> [--use NAME]` | Print an entry's full decrypted contents, including its short id, with labels column-aligned. |
 | `edit <query> [--use NAME]` | Edit an entry's full YAML in `$EDITOR`. |
 | `rename <query> <new-title> [--use NAME] [-f\|--force]` | Change an entry's title. |
-| `generate <title> [--use NAME] [--description TEXT] [-l LENGTH] [--no-symbols] [-f\|--force] [-c\|--clip] [-q\|--qr]` | Create a new entry with a randomly generated value. |
 | `rm <query> [--use NAME]` | Delete an entry. |
 | `mv <query> --to-vault <name> [--use NAME]` | Move an entry to another vault. |
 | `cp <query> --to-vault <name> [--use NAME]` | Copy an entry into another vault, keeping the original. |
@@ -120,7 +119,7 @@ token is the supported path. SSH works best-effort, through ssh-agent only
 | Flag | Meaning |
 |---|---|
 | `-u`, `--use NAME` | Select which vault this command targets (one-shot mode). |
-| `-f`, `--force` | Allow an action `gage` would otherwise warn about (e.g. a duplicate title on `insert`/`generate`/`rename`). |
+| `-f`, `--force` | Allow an action `gage` would otherwise warn about (e.g. a duplicate title on `insert`/`rename`). |
 | `-c`, `--clip` | Copy a value to the clipboard instead of printing it (auto-clears). |
 | `-q`, `--qr` | Render a value as a terminal QR code instead of printing it. |
 | `--field NAME` | Operate on one entry from `fields` instead of `value`. |
