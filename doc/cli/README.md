@@ -35,7 +35,7 @@ for people *using* `gage`, not developing it.
   [Session mode](session-mode.md).
 - `<query>` means an argument that resolves to an existing entry (by title or
   ID); see [Addressing entries](addressing-entries.md). `<title>` means an
-  argument that *names a new entry* (`insert`, `generate`).
+  argument that *names a new entry* (`insert`).
 - Flags shown as `[--use NAME]` are optional everywhere except where a page
   says otherwise.
 - Example output shows gage-rs's own wording. `gage help` and `--help` are

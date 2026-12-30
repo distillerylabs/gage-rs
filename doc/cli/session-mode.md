@@ -180,7 +180,7 @@ Titles live inside the encrypted entries, so one-shot `ls`, `search` or
 any query decrypts the whole vault every time. A session decrypts each
 vault's metadata once instead: the first `ls`, query or `search` against
 a vault builds an index of every entry's title, description, dates and
-last writer, and later commands read it. `insert`, `generate`, `edit`,
+last writer, and later commands read it. `insert`, `edit`,
 `rename` and `rm` update it as they go, so it stays current with no
 rebuild. A vault you only write to never gets one.
 
@@ -405,7 +405,7 @@ clipboard_timeout = "45s"
   `"0"` turns the re-lock off. A value that isn't a duration, or a
   negative one, stops the session from starting with exit `2` (`usage`),
   rather than quietly meaning "never re-lock".
-- **`clipboard_timeout`**: how long `show -c` and `generate -c` leave a
+- **`clipboard_timeout`**: how long `show -c` and `insert -g -c` leave a
   secret on the clipboard before clearing it, as a duration like
   `idle_timeout`'s. 45 seconds by default. Anything under one second is
   an error (there is no `0` to turn the clear off), and so is a value

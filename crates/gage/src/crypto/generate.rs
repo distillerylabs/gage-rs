@@ -1,4 +1,4 @@
-//! Random secret values for `gage generate`. The
+//! Random secret values for `gage insert -g`. The
 //! length floor, the default and the two alphabets are properties of what
 //! a generated secret is, so they live here; a frontend only turns its
 //! flags into [`GenerateOptions`].
@@ -11,10 +11,10 @@ use crate::error::{ErrorKind, HasKind};
 /// can state it without carrying a second copy of the number.
 pub const DEFAULT_LENGTH: usize = 24;
 
-/// The shortest value `generate` will produce. Below eight characters even
+/// The shortest value [`generate_value`] will produce. Below eight characters even
 /// a full-alphabet draw (~49 bits at 8) is within reach of an offline
 /// attack that 12 or 24 is not, and silently obliging `-l 4` would hand
-/// back exactly what the command exists to prevent. A refusal, not a
+/// back exactly what generating one exists to prevent. A refusal, not a
 /// clamp: rounding 4 up to 8 would tell the human they got what they asked
 /// for.
 pub const MIN_LENGTH: usize = 8;

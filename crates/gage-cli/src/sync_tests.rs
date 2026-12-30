@@ -367,7 +367,7 @@ fn every_write_command_pushes() {
     env.set_editor(&editor);
     let cases: &[(&str, &[&str], FakePrompter)] = &[
         ("insert", &["insert", "a"], with_value("v")),
-        ("generate", &["generate", "b"], unlocks()),
+        ("insert -g", &["insert", "b", "-g"], unlocks()),
         ("edit", &["edit", "a"], unlocks()),
         ("rename", &["rename", "a", "c"], unlocks()),
         ("rm", &["rm", "c"], unlocks()),

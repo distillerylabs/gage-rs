@@ -59,7 +59,7 @@ url = "2"
 saphyr = { version = "0.4", default-features = false }
 jiff = { version = "1.0", default-features = false, features = ["std"] }
 saphyr-parser = "0.4"
-# `generate`'s OS CSPRNG (OsRng). The same rand_core age already pulls in.
+# `crypto::generate`'s OS CSPRNG (OsRng). The same rand_core age already pulls in.
 # `std` gives rand_core::Error its std::error::Error impl, which the
 # `#[source]` error variants need; age 0.13 no longer enables it (ADR-0086).
 rand_core = { version = "0.6", features = ["getrandom", "std"] }

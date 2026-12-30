@@ -523,8 +523,6 @@ fn an_unparseable_trust_record_is_an_error() {
 
 // No Session anywhere:
 // each call is what a one-shot command makes, and each must ask on its own.
-// `generate` is `insert` with a generated value in both CLIs, so the insert
-// case covers it.
 #[test]
 fn blocking_check_hooks_every_encrypting_vault_method() {
     type Write = fn(&TrustVault, &Identity, &FakePrompter) -> Result<(), WriteError>;

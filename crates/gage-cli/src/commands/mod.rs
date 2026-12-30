@@ -79,7 +79,6 @@ pub fn flags(command: Command) -> Vec<Arg> {
         Insert => entry::insert_flags(),
         Show => entry::show_flags(),
         Rename => entry::rename_flags(),
-        Generate => entry::generate_flags(),
         Ls => entry::ls_flags(),
         Cat | Edit | Rm | Search | Reindex => use_only(),
         History => log::history_flags(),
@@ -135,7 +134,7 @@ pub fn long_about(command: Command) -> Option<&'static str> {
         VaultImport => Some(vault::IMPORT_LONG_ABOUT),
         VaultBackup => Some(backup::BACKUP_LONG_ABOUT),
         VaultRestore => Some(backup::RESTORE_LONG_ABOUT),
-        Push | Insert | Show | Cat | Edit | Rename | Generate | Rm | Mv | Cp | Search | Reindex
+        Push | Insert | Show | Cat | Edit | Rename | Rm | Mv | Cp | Search | Reindex
         | VaultList | VaultInfo | VaultRemove | VaultSetDefault | GitSetRemote | AuthStatus
         | AuthLogout | IdentityList | RecipientList => None,
     }
@@ -186,7 +185,6 @@ pub fn run(
         Cat => entry::cat(matches, io, keys),
         Edit => entry::edit(matches, io, keys),
         Rename => entry::rename(matches, io, keys),
-        Generate => entry::generate(matches, io, keys),
         Rm => entry::rm(matches, io, keys),
         Mv => movecopy::mv(matches, io, keys),
         Cp => movecopy::cp(matches, io, keys),

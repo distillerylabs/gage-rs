@@ -502,12 +502,12 @@ fields:
 - **`value`** / **`fields`** — the actual payload. `value` holds the
   entry's primary payload (a password, or the body of an unstructured note);
   `fields` holds structured key/value metadata (`--field NAME` on
-  `show`/generate extracts from here). This replaces the old positional
+  `show` extracts from here). This replaces the old positional
   "line 1 = secret, rest = key:value" convention from `pass`/`passage` with
   explicit keys, since the file is already structured YAML for the metadata
   anyway.
 
-`gage insert`/`gage generate` populate `title`/`created`/`updated_by`
+`gage insert` populates `title`/`created`/`updated_by`
 automatically; `gage edit` opens the full YAML in `$EDITOR` and re-stamps
 `updated`/`updated_by` on save. `gage insert -e` shares that same
 `$EDITOR` round trip at creation time, so `fields` can be populated
@@ -967,7 +967,7 @@ not just entry commands. The rule is short enough to state once:
 `vault import`, `vault backup` and `vault restore`.**
 
 - **Entry commands** (`show`, `cat`, `ls`, `insert`, `edit`, `rename`,
-  `generate`, `search` (aka `grep`), `rm`, `mv`, `cp`, `reindex`) and the
+  `search` (aka `grep`), `rm`, `mv`, `cp`, `reindex`) and the
   **sync family** (`sync`, `pull`, `push`, `log`, `history`) operate
   against the current session vault without needing `--use` each time.
 - **Management commands** (`vault list/info/remove/set-default`,
@@ -1036,9 +1036,9 @@ the argument parser's own rejections gain the extra text.
 
 With opaque UUID filenames, there's no more "path" to type. Instead,
 `show`, `cat`, `edit`, `rename`, `rm`, `mv`, and `cp` all take a
-**query** that's matched against decrypted `title`s. (`insert` and
-`generate` take a plain `<title>` instead — they create an entry rather
-than addressing an existing one, so there's nothing to resolve against.)
+**query** that's matched against decrypted `title`s. (`insert`
+takes a plain `<title>` instead — it creates an entry rather than
+addressing an existing one, so there's nothing to resolve against.)
 
 ```
 [personal🔓] gage> show protonmail
@@ -1149,7 +1149,7 @@ carries no risk of a silent unlock:
 
 - `use`/`lock`/`--use` complete against every vault name in global
   config, independent of which vaults are actually unlocked right now.
-- An entry-query argument (`show`/`cat`/`edit`/`rename`/`generate`/
+- An entry-query argument (`show`/`cat`/`edit`/`rename`/
   `rm`/`mv`/`cp`) completes against the *current* vault's in-memory
   metadata index, and only when that vault is already unlocked — a
   locked current vault offers no title candidates at all, and completion
@@ -1274,7 +1274,7 @@ policy instead of "always" or "never":
   there's no network, gage doesn't block on it — it warns once and proceeds
   with the local copy, because refusing to show a password because you're
   offline is a worse failure mode than showing a possibly-stale one.
-- **After every write** (`insert`, `edit`, `generate`, `rm`, `mv`, `cp`) —
+- **After every write** (`insert`, `edit`, `rm`, `mv`, `cp`) —
   gage pushes immediately following the commit. When nothing's
   diverged, this is invisible: a normal write propagates within a second or
   two. If the push fails because you're offline, the commit still exists
@@ -1538,7 +1538,7 @@ The mechanism behind "change detection" above:
   the vault key this device last saw, which every use of the key must
   continue ([ADR-0067](../decisions/0067-key-continuity.md)).
 - **When it's checked.** Before any operation that encrypts
-  (`insert`, `edit`, `generate`, `rename`, and `mv`/`cp --to-vault` against
+  (`insert`, `edit`, `rename`, and `mv`/`cp --to-vault` against
   the *destination* vault's cache), `gage` compares the current committed
   `.gage/config.toml` and `.age-recipients` against the cached copies —
   this check blocks the write pending a `[y/N]` answer (or `--yes`). It
@@ -1557,7 +1557,7 @@ The mechanism behind "change detection" above:
   just says "recipients changed"; it shows exactly what changed, since
   the cached copy of `config.toml`:
   ```
-  [personal🔓] gage> generate chase-checking
+  [personal🔓] gage> insert -g chase-checking
   ⚠ Recipients for this vault changed since you last encrypted here:
 
   --- known-config.toml (last confirmed 2026-08-14)
@@ -1848,13 +1848,13 @@ gage search <pattern> [--use NAME]          # matches title/description/body
 
 gage insert <title> [--use NAME] [--description TEXT]
              [-m|--multiline | --value-stdin | -e|--edit] [--field NAME=VALUE]...
-             [-f|--force] [--yes]
+             [-g|--generate [-l LENGTH] [--no-symbols] [-c|--clip | -q|--qr]]
+             [-f|--force] [--yes]            # -g draws a random value; works
+                                              # with --field or -e (ADR-0090)
 gage edit <query>   [--use NAME]            # decrypt to a scratch file, $EDITOR,
                                               # re-encrypt, commit (re-stamps
                                               # updated/updated_by)
 gage rename <query> <new-title> [--use NAME]  # quick metadata-only edit, no $EDITOR
-gage generate <title> [--use NAME] [-l LENGTH] [--no-symbols]
-                       [-f|--force] [-c|--clip] [-q|--qr] [--yes]
 
 gage show <query> [--use NAME] [-c|--clip] [-q|--qr] [--field NAME]
 gage cat  <query> [--use NAME]              # always full raw plaintext, for scripting/piping —

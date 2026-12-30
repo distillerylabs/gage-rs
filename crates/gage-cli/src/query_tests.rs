@@ -1,6 +1,6 @@
 //! Queries through the real CLI, in-process: the full query resolution
 //! order across every query-taking command, `show`, `edit`, `rename`,
-//! `generate` and `insert -e`.
+//! `insert -g` and `insert -e`.
 //! `$EDITOR` is a fake (the test binary re-executed, see
 //! `editor::fake`) set on the [`Env`].
 
@@ -473,36 +473,36 @@ fn rename_ambiguous_query_lists_candidates_and_fails() {
     assert_lists_both_aws_candidates(&env.cmd(&["rename", "aws", "Whatever"]));
 }
 
-// --- task 6: generate ---------------------------------------------------------
+// --- insert -g ---------------------------------------------------------
 
 // The
 // confirmation names the entry and never the value.
 #[test]
-fn generate_inserts_entry_with_random_value_of_sane_default_length() {
+fn insert_generate_inserts_entry_with_random_value_of_sane_default_length() {
     let env = env_with_vault();
 
-    let r = env.cmd_ok(&["generate", "GitHub"]);
+    let r = env.cmd_ok(&["insert", "GitHub", "-g"]);
 
     let (id, e) = env.only_entry("personal");
     assert_eq!(e.title, "GitHub");
     assert_eq!(e.value.len(), gage::crypto::generate::DEFAULT_LENGTH);
-    assert_eq!(r.stdout, format!("gage: generated \"GitHub\" ({id})\n"));
+    assert_eq!(r.stdout, format!("gage: inserted \"GitHub\" ({id})\n"));
     assert!(!r.stdout.contains(&e.value) && !r.stderr.contains(&e.value));
 }
 
 #[test]
-fn generate_produces_different_values_across_entries() {
+fn insert_generate_produces_different_values_across_entries() {
     let env = env_with_vault();
-    env.cmd_ok(&["generate", "Zeta"]);
-    env.cmd_ok(&["generate", "Yolk"]);
+    env.cmd_ok(&["insert", "Zeta", "-g"]);
+    env.cmd_ok(&["insert", "Yolk", "-g"]);
     assert_ne!(env.cat_entry("Zeta").value, env.cat_entry("Yolk").value);
 }
 
 #[test]
-fn generate_produces_exactly_one_commit_and_sets_timestamps() {
+fn insert_generate_produces_exactly_one_commit_and_sets_timestamps() {
     let env = env_with_vault();
     let commits = env.commits("personal");
-    env.cmd_ok(&["generate", "Site", "--description", "the site"]);
+    env.cmd_ok(&["insert", "Site", "-g", "--description", "the site"]);
     let e = env.cat_entry("Site");
     assert!(e.created.is_some() && e.created == e.updated);
     assert_eq!(e.updated_by, DEVICE);
@@ -511,20 +511,20 @@ fn generate_produces_exactly_one_commit_and_sets_timestamps() {
 }
 
 #[test]
-fn generate_duplicate_title_rejected_unless_forced() {
+fn insert_generate_duplicate_title_rejected_unless_forced() {
     let env = env_with_vault();
-    env.cmd_ok(&["generate", "Site"]);
-    assert_eq!(env.cmd(&["generate", "Site"]).code, ExitCode::Conflict);
-    env.cmd_ok(&["generate", "Site", "--force"]);
+    env.cmd_ok(&["insert", "Site", "-g"]);
+    assert_eq!(env.cmd(&["insert", "Site", "-g"]).code, ExitCode::Conflict);
+    env.cmd_ok(&["insert", "Site", "-g", "--force"]);
     assert_eq!(env.entries("personal").len(), 2);
 }
 
 #[test]
-fn generate_respects_length_and_no_symbols() {
+fn insert_generate_respects_length_and_no_symbols() {
     let env = env_with_vault();
-    env.cmd_ok(&["generate", "Long", "-l", "40"]);
+    env.cmd_ok(&["insert", "Long", "-g", "-l", "40"]);
     assert_eq!(env.cat_entry("Long").value.len(), 40);
-    env.cmd_ok(&["generate", "Plain", "--no-symbols", "--length", "32"]);
+    env.cmd_ok(&["insert", "Plain", "-g", "--no-symbols", "--length", "32"]);
     let v = env.cat_entry("Plain").value;
     assert_eq!(v.len(), 32);
     assert!(v.chars().all(|c| c.is_ascii_alphanumeric()), "{v}");
@@ -534,17 +534,137 @@ fn generate_respects_length_and_no_symbols() {
 // prompter has nothing scripted). A negative length is a parse error, also
 // Usage.
 #[test]
-fn generate_rejects_an_unreasonably_small_length() {
+fn insert_generate_rejects_an_unreasonably_small_length() {
     let env = env_with_vault();
     let commits = env.commits("personal");
     for length in ["4", "-5", "lots"] {
         let prompter = FakePrompter::new();
-        let r = env.run_with(&["generate", "Weak", "-l", length], &prompter);
+        let r = env.run_with(&["insert", "Weak", "-g", "-l", length], &prompter);
         assert_eq!(r.code, ExitCode::Usage, "{length}: {}", r.stderr);
         assert!(prompter.unlock_requests().is_empty(), "{length}");
     }
-    let r = env.run_with(&["generate", "Weak", "-l", "4"], &FakePrompter::new());
+    let r = env.run_with(&["insert", "Weak", "-g", "-l", "4"], &FakePrompter::new());
     assert!(r.stderr.contains("minimum is 8"), "{}", r.stderr);
+    assert!(env.entries("personal").is_empty());
+    assert_eq!(env.commits("personal"), commits);
+}
+
+#[test]
+fn insert_generate_sets_fields_alongside_the_value() {
+    let env = env_with_vault();
+    env.cmd_ok(&["insert", "Site", "-g", "-l", "30", "--field", "user=me"]);
+    let e = env.cat_entry("Site");
+    assert_eq!(e.value.len(), 30);
+    assert_eq!(e.field("user").unwrap(), "me");
+}
+
+// Nothing is prompted for, read or unlocked.
+#[test]
+fn insert_generate_rejected_alongside_other_value_sources_before_any_io() {
+    let env = env_with_vault();
+    for other in ["-m", "--value-stdin"] {
+        let prompter = FakePrompter::new();
+        let r = env.run_reader(
+            &["insert", "Site", "-g", other],
+            &prompter,
+            &mut ExplodingReader,
+        );
+        assert_eq!(r.code, ExitCode::Usage, "{other}: {}", r.stderr);
+        assert!(r.stderr.contains("cannot be used with"), "{}", r.stderr);
+        assert!(prompter.unlock_requests().is_empty(), "{other}");
+    }
+    assert!(env.entries("personal").is_empty());
+}
+
+// Beside -m and --value-stdin too: clap waives a `requires` whose target
+// conflicts with something present, which would drop the flag silently.
+#[test]
+fn insert_generator_flags_need_generate_whatever_else_is_given() {
+    let env = env_with_vault();
+    let fake = FakeEditor::new(Action::Set(&[Set::Value("v")]));
+    env.set_editor(&fake);
+    for flag in [&["-l", "20"][..], &["--no-symbols"], &["-c"], &["-q"]] {
+        for mode in [&[][..], &["-m"], &["--value-stdin"], &["-e"]] {
+            let args = [&["insert", "Site"][..], flag, mode].concat();
+            let prompter = FakePrompter::new();
+            let r = env.run_reader(&args, &prompter, &mut ExplodingReader);
+            assert_eq!(r.code, ExitCode::Usage, "{args:?}: {}", r.stderr);
+            assert!(!r.stderr.contains("unexpected"), "{}", r.stderr);
+            assert!(prompter.unlock_requests().is_empty(), "{args:?}");
+        }
+    }
+    assert!(fake.scratch_path().is_none(), "the editor was opened");
+    assert!(env.entries("personal").is_empty());
+}
+
+// ADR-0090: `insert` is the only command that creates an entry.
+#[test]
+fn generate_is_not_a_command() {
+    let env = env_with_vault();
+    let r = env.run_with(&["generate", "Site"], &FakePrompter::new());
+    assert_eq!(r.code, ExitCode::Usage, "{}", r.stderr);
+    let s = env.session_ok(&["generate Site", "exit"]);
+    assert!(
+        s.stderr.contains("unknown command \"generate\""),
+        "{}",
+        s.stderr
+    );
+    assert!(env.entries("personal").is_empty());
+}
+
+// --- insert -g -e -------------------------------------------------------------
+
+// Unlike a plain -e, an unchanged file has something to save.
+#[test]
+fn insert_generate_edit_opens_with_the_value_and_saves_it_unchanged() {
+    let env = env_with_vault();
+    let fake = FakeEditor::new(Action::Noop);
+    env.set_editor(&fake);
+
+    let r = env.cmd_ok(&["insert", "Site", "-g", "-l", "30", "-e"]);
+
+    fake.assert_scratch_gone();
+    let (id, e) = env.only_entry("personal");
+    assert_eq!(r.stdout, format!("gage: inserted \"Site\" ({id})\n"));
+    assert_eq!(e.value.len(), 30);
+    assert_eq!(
+        Entry::from_yaml(&fake.template()).unwrap().value,
+        e.value,
+        "the template held a different value"
+    );
+}
+
+#[test]
+fn insert_generate_edit_saves_what_the_editor_changed() {
+    let env = env_with_vault();
+    let fake = FakeEditor::new(Action::Set(&[Set::Value("edited-value")]));
+    env.set_editor(&fake);
+    env.cmd_ok(&["insert", "Site", "-g", "-e"]);
+    assert_eq!(env.cat_entry("Site").value, "edited-value");
+
+    let fake = FakeEditor::new(Action::Set(&[Set::Fields(&[("user", "me")])]));
+    env.set_editor(&fake);
+    env.cmd_ok(&["insert", "Fielded", "-g", "-e"]);
+    let e = env.cat_entry("Fielded");
+    assert_eq!(e.value.len(), gage::crypto::generate::DEFAULT_LENGTH);
+    assert_eq!(e.field("user").unwrap(), "me");
+}
+
+// The two ways out: clear the value, or fail the editor.
+#[test]
+fn insert_generate_edit_aborts_on_a_cleared_value_or_a_failing_editor() {
+    let env = env_with_vault();
+    let commits = env.commits("personal");
+    for (action, code) in [
+        (Action::Set(&[Set::Value("")]), ExitCode::Usage),
+        (Action::Fail, ExitCode::Internal),
+    ] {
+        let fake = FakeEditor::new(action);
+        env.set_editor(&fake);
+        let r = env.cmd(&["insert", "Site", "-g", "-e"]);
+        fake.assert_scratch_gone();
+        assert_eq!(r.code, code, "{}", r.stderr);
+    }
     assert!(env.entries("personal").is_empty());
     assert_eq!(env.commits("personal"), commits);
 }
@@ -762,8 +882,12 @@ fn no_m5_command_doubles_gages_own_prefix() {
         ("rename unknown", &["rename", "nope", "x"], false),
         ("rename duplicate", &["rename", "aws root", "dup"], false),
         ("rename ambiguous", &["rename", "aws", "x"], false),
-        ("generate duplicate", &["generate", "dup"], false),
-        ("generate too short", &["generate", "x", "-l", "3"], false),
+        ("insert -g duplicate", &["insert", "dup", "-g"], false),
+        (
+            "insert -g too short",
+            &["insert", "x", "-g", "-l", "3"],
+            false,
+        ),
         ("insert -e no editor", &["insert", "x", "-e"], false),
         ("insert -e failing editor", &["insert", "x", "-e"], true),
         ("insert -e exclusive", &["insert", "x", "-e", "-m"], false),

@@ -87,7 +87,7 @@ that sources the harness, so it can be replayed. Good targets:
   - Entry filenames are `<uuid>.age`.
   - A removed recipient can't decrypt anything written after removal.
   - A passphrase is never echoed on a terminal (`gtty` output).
-  - A secret is never printed by `generate`, `ls`, `log`, `search` or the
+  - A secret is never printed by `insert`, `ls`, `log`, `search` or the
     sync conflict menu.
   - Identity files and tokens are never inside a vault or `$GAGE_CONFIG`,
     and are mode 0600.

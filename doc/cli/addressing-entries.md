@@ -3,8 +3,8 @@
 Entry files are named by random UUIDs that mean nothing, so there is no
 path to type the way there is with `pass`. Instead `show`, `cat`, `edit`,
 `rename` and `rm` take a **query**, matched against the decrypted titles
-and the entries' ids. (`insert` and `generate` take a plain `<title>`:
-they create an entry rather than address one.)
+and the entries' ids. (`insert` takes a plain `<title>`: it
+creates an entry rather than address one.)
 
 ## Resolution order
 

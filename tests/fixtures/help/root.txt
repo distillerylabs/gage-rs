@@ -37,7 +37,6 @@ Entry CRUD:
   cat <query>               Print an entry's full decrypted contents
   edit <query>              Edit an entry's full YAML in $EDITOR
   rename <query> <new-title>  Change an entry's title
-  generate <title>          Create a new entry with a randomly generated value
   rm <query>                Delete an entry
   mv <query>                Move an entry to another vault — the sharing mechanism
   cp <query>                Copy an entry into another vault, keeping the original

@@ -91,7 +91,6 @@ pub enum RunCommand {
     Cat,
     Edit,
     Rename,
-    Generate,
     Rm,
     Mv,
     Cp,
@@ -113,7 +112,7 @@ impl Command {
     /// Every command, in no particular order. Hand-written so a test can
     /// check the registry against it: a variant added to the enums but
     /// not here, or here but not registered, fails that test.
-    pub const ALL: [Command; 48] = {
+    pub const ALL: [Command; 47] = {
         use RunCommand::*;
         use SessionVerb::*;
         [
@@ -149,7 +148,6 @@ impl Command {
             Command::Run(Cat),
             Command::Run(Edit),
             Command::Run(Rename),
-            Command::Run(Generate),
             Command::Run(Rm),
             Command::Run(Mv),
             Command::Run(Cp),
@@ -170,15 +168,14 @@ impl Command {
 
     /// Whether the first positional addresses an entry, so completion
     /// offers the current vault's titles: `show`, `cat`, `edit`, `rename`,
-    /// `rm`, `mv`, `cp`, and `generate`, whose argument names a *new*
-    /// entry but for which existing titles are still worth seeing (to
-    /// avoid a duplicate). Exhaustive, so a new command decides.
+    /// `rm`, `mv` and `cp`. Not `insert`, whose argument names a new entry.
+    /// Exhaustive, so a new command decides.
     pub fn takes_entry_query(self) -> bool {
         use RunCommand::*;
         match self {
             Command::Session(_) => false,
             Command::Run(run) => match run {
-                Show | Cat | Edit | Rename | Generate | Rm | Mv | Cp => true,
+                Show | Cat | Edit | Rename | Rm | Mv | Cp => true,
                 Init | Clone | VaultList | VaultInfo | VaultRemove | VaultSetDefault
                 | VaultImport | VaultBackup | VaultRestore | IdentityAdd | IdentityEnroll
                 | IdentityList | RecipientAdd | RecipientRemove | RecipientList
@@ -516,14 +513,6 @@ pub fn registry() -> Registry {
                 Both,
             ),
             command(
-                RunCommand::Generate,
-                "generate",
-                "<title>",
-                "Create a new entry with a randomly generated value",
-                GROUP_ENTRY,
-                Both,
-            ),
-            command(
                 RunCommand::Rm,
                 "rm",
                 "<query>",
@@ -793,7 +782,6 @@ mod tests {
                 "cat",
                 "edit",
                 "rename",
-                "generate",
                 "rm",
                 "mv",
                 "cp",

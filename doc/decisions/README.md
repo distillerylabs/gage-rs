@@ -99,6 +99,7 @@ by this log; a format change needs an ADR as well as a new spec.
 - [0030](0030-help-render.md) clap renders help; the registry is the source
 - [0031](0031-help-surfaces.md) Two help surfaces, one registry
 - [0032](0032-command-availability.md) Which commands work in a session
+- [0090](0090-insert-is-the-only-creator.md) `insert` is the only command that creates an entry
 - [0033](0033-recipient-prompt.md) Recipient-change confirmation and `--yes`
 - [0034](0034-script-passphrase.md) `GAGE_PASSPHRASE` in script mode
 - [0072](0072-script-errors-name-the-line.md) A script error locates its line and doesn't repeat it

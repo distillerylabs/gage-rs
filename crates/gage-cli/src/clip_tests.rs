@@ -1,4 +1,4 @@
-//! `-c/--clip`: the keeper against fakes, then `show`/`generate` through
+//! `-c/--clip`: the keeper against fakes, then `show`/`insert -g` through
 //! the real CLI, one-shot and in a session. Every test runs over
 //! `clipboard::fake`: a CI runner may have no clipboard at all, and a
 //! developer's must not be clobbered by `make test`. One-shot runs record
@@ -13,6 +13,7 @@ use sha2::{Digest, Sha256};
 
 use crate::clipboard::fake::{FakeClipboard, FakeTimer, SharedSink, keeper};
 use crate::clipboard::{ClipboardKeeper, wait_or_interrupt};
+use crate::editor::fake::{Action, FakeEditor, Set};
 use crate::entry_tests::env_with_vault;
 use crate::lifecycle_tests::{Env, PASSPHRASE};
 use crate::repl_tests::script;
@@ -349,17 +350,17 @@ fn show_clip_copies_the_named_field_not_the_value() {
 }
 
 // Plain
-// generate never prints the value; -c is how it gets out without landing
+// insert -g never prints the value; -c is how it gets out without landing
 // in the scrollback. The confirmation still prints, before the wait.
 #[test]
-fn generate_clip_copies_the_value_and_prints_none() {
+fn insert_generate_clip_copies_the_value_and_prints_none() {
     let env = env_with_vault();
-    let r = env.cmd_ok(&["generate", "GitHub", "-c"]);
+    let r = env.cmd_ok(&["insert", "GitHub", "-g", "-c"]);
     let stored = env.only_entry("personal").1.value;
     assert_eq!(env.clip.cb.writes().first(), Some(&stored));
     assert!(!r.stdout.contains(&stored), "{}", r.stdout);
     assert!(!r.stderr.contains(&stored), "{}", r.stderr);
-    assert!(r.stdout.contains("generated"), "{}", r.stdout);
+    assert!(r.stdout.contains("inserted"), "{}", r.stdout);
     assert_eq!(env.clip.waits(), [DEFAULT_CLIPBOARD_TIMEOUT]);
     assert_eq!(env.clip.cb.get(), "");
 }
@@ -367,16 +368,17 @@ fn generate_clip_copies_the_value_and_prints_none() {
 // Refused before
 // anything is generated or committed, so the vault is untouched.
 #[test]
-fn generate_clip_and_qr_are_mutually_exclusive() {
+fn insert_generate_clip_and_qr_are_mutually_exclusive() {
     let env = env_with_vault();
     let vault = env.entry("personal").path;
     let commits = gage::sync::gitrepo::commit_count(&vault).unwrap();
     // Refused before the unlock, so the prompter is never asked.
     let r = env.run_with(
-        &["generate", "Both", "-c", "-q"],
+        &["insert", "Both", "-g", "-c", "-q"],
         &gage::prompter::FakePrompter::new(),
     );
     assert_eq!(r.code, ExitCode::Usage, "{}", r.stderr);
+    assert!(r.stderr.contains("mutually exclusive"), "{}", r.stderr);
     assert!(env.entries("personal").is_empty());
     assert_eq!(
         gage::sync::gitrepo::commit_count(&vault).unwrap(),
@@ -384,6 +386,21 @@ fn generate_clip_and_qr_are_mutually_exclusive() {
         "a commit was made"
     );
     assert!(env.clip.cb.writes().is_empty());
+}
+
+// What the clipboard gets is what was saved, not what was drawn.
+#[test]
+fn insert_generate_edit_clip_copies_the_saved_value() {
+    let env = env_with_vault();
+    let fake = FakeEditor::new(Action::Set(&[Set::Value("edited-value")]));
+    env.set_editor(&fake);
+    let r = env.cmd_ok(&["insert", "GitHub", "-g", "-e", "-c"]);
+    assert_eq!(env.only_entry("personal").1.value, "edited-value");
+    assert_eq!(
+        env.clip.cb.writes().first().map(String::as_str),
+        Some("edited-value")
+    );
+    assert!(!r.stdout.contains("edited-value"), "{}", r.stdout);
 }
 
 // --- session -c ----------------------------------------------------------------------
